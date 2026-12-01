@@ -326,25 +326,16 @@ def _resolve_batch_processor_kwargs(
     *,
     env_prefix: str,
     default_schedule_delay_ms: int,
-    explicit_queue_size: int | None,
-    explicit_batch_size: int | None,
-    explicit_schedule_delay_ms: int | float | None,
-    explicit_export_timeout_ms: int | float | None,
 ) -> dict[str, Any]:
-    """Resolve and clamp batch processor settings from explicit args and OTEL_* env vars."""
-    user_queue = explicit_queue_size
-    if user_queue is None:
-        user_queue = _parse_positive_int(
-            os.environ.get(f"{env_prefix}_MAX_QUEUE_SIZE"),
-            name=f"{env_prefix}_MAX_QUEUE_SIZE",
-        )
-
-    user_batch = explicit_batch_size
-    if user_batch is None:
-        user_batch = _parse_positive_int(
-            os.environ.get(f"{env_prefix}_MAX_EXPORT_BATCH_SIZE"),
-            name=f"{env_prefix}_MAX_EXPORT_BATCH_SIZE",
-        )
+    """Resolve and clamp batch processor settings from OTEL_* env vars."""
+    user_queue = _parse_positive_int(
+        os.environ.get(f"{env_prefix}_MAX_QUEUE_SIZE"),
+        name=f"{env_prefix}_MAX_QUEUE_SIZE",
+    )
+    user_batch = _parse_positive_int(
+        os.environ.get(f"{env_prefix}_MAX_EXPORT_BATCH_SIZE"),
+        name=f"{env_prefix}_MAX_EXPORT_BATCH_SIZE",
+    )
 
     if user_queue is not None and user_batch is not None:
         resolved_queue_size = user_queue
@@ -368,23 +359,19 @@ def _resolve_batch_processor_kwargs(
         resolved_queue_size = 2048
         resolved_batch_size = 64
 
-    resolved_schedule_delay: int | float | None = explicit_schedule_delay_ms
-    if resolved_schedule_delay is None:
-        resolved_schedule_delay = _parse_positive_number(
-            os.environ.get(f"{env_prefix}_SCHEDULE_DELAY"),
-            name=f"{env_prefix}_SCHEDULE_DELAY",
-            scale_to_sec=1e-3,
-        )
+    resolved_schedule_delay = _parse_positive_number(
+        os.environ.get(f"{env_prefix}_SCHEDULE_DELAY"),
+        name=f"{env_prefix}_SCHEDULE_DELAY",
+        scale_to_sec=1e-3,
+    )
     if resolved_schedule_delay is None:
         resolved_schedule_delay = default_schedule_delay_ms
 
-    resolved_export_timeout: int | float | None = explicit_export_timeout_ms
-    if resolved_export_timeout is None:
-        resolved_export_timeout = _parse_positive_number(
-            os.environ.get(f"{env_prefix}_EXPORT_TIMEOUT"),
-            name=f"{env_prefix}_EXPORT_TIMEOUT",
-            scale_to_sec=1e-3,
-        )
+    resolved_export_timeout = _parse_positive_number(
+        os.environ.get(f"{env_prefix}_EXPORT_TIMEOUT"),
+        name=f"{env_prefix}_EXPORT_TIMEOUT",
+        scale_to_sec=1e-3,
+    )
     if resolved_export_timeout is None:
         resolved_export_timeout = 30000
 

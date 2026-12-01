@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib
 import os
 from collections.abc import Mapping
 from typing import Any
@@ -19,6 +20,32 @@ from ._env import (
 )
 
 _KNOWN_HTTP_SIGNAL_SUFFIXES = ("/v1/traces", "/v1/metrics", "/v1/logs")
+_EXPORTER_SPECS: dict[tuple[str, str], tuple[str, str]] = {
+    ("grpc", "TRACES"): (
+        "opentelemetry.exporter.otlp.proto.grpc.trace_exporter",
+        "OTLPSpanExporter",
+    ),
+    ("grpc", "METRICS"): (
+        "opentelemetry.exporter.otlp.proto.grpc.metric_exporter",
+        "OTLPMetricExporter",
+    ),
+    ("grpc", "LOGS"): (
+        "opentelemetry.exporter.otlp.proto.grpc._log_exporter",
+        "OTLPLogExporter",
+    ),
+    ("http", "TRACES"): (
+        "opentelemetry.exporter.otlp.proto.http.trace_exporter",
+        "OTLPSpanExporter",
+    ),
+    ("http", "METRICS"): (
+        "opentelemetry.exporter.otlp.proto.http.metric_exporter",
+        "OTLPMetricExporter",
+    ),
+    ("http", "LOGS"): (
+        "opentelemetry.exporter.otlp.proto.http._log_exporter",
+        "OTLPLogExporter",
+    ),
+}
 
 
 def _infer_protocol_from_endpoint(endpoint: str | None) -> str:
@@ -105,6 +132,11 @@ def _resolve_signal_endpoint_and_protocol(
     return resolved_ep, is_signal_ep, resolved_proto
 
 
+def _load_exporter_class(transport: str, signal: str) -> Any:
+    mod_name, cls_name = _EXPORTER_SPECS[(transport, signal)]
+    return getattr(importlib.import_module(mod_name), cls_name)
+
+
 def _build_otlp_signal_exporter(
     *,
     signal: str,
@@ -119,11 +151,12 @@ def _build_otlp_signal_exporter(
     timeout: float | None = None,
 ) -> Any:
     proto = protocol.strip().lower()
+    is_grpc = proto == "grpc"
     resolved_headers = _resolve_headers(
         api_key=api_key,
         headers=headers,
         explicit_api_key=explicit_api_key,
-        lowercase_keys=(proto == "grpc"),
+        lowercase_keys=is_grpc,
         signal=signal,
     )
     comp_name = (
@@ -132,107 +165,59 @@ def _build_otlp_signal_exporter(
         or _clean_str(os.environ.get("OTEL_EXPORTER_OTLP_COMPRESSION"))
         or "gzip"
     ).lower()
-    resolved_timeout = _parse_positive_number(timeout, name="timeout")
-    if resolved_timeout is None:
-        resolved_timeout = _parse_positive_number(
+    resolved_timeout = (
+        _parse_positive_number(timeout, name="timeout")
+        or _parse_positive_number(
             os.environ.get(f"OTEL_EXPORTER_OTLP_{signal}_TIMEOUT"),
             name=f"OTEL_EXPORTER_OTLP_{signal}_TIMEOUT",
         )
-    if resolved_timeout is None:
-        resolved_timeout = _parse_positive_number(
+        or _parse_positive_number(
             os.environ.get("OTEL_EXPORTER_OTLP_TIMEOUT"),
             name="OTEL_EXPORTER_OTLP_TIMEOUT",
         )
-    if resolved_timeout is None:
-        resolved_timeout = 10.0
+        or 10.0
+    )
 
     with _scrub_invalid_otel_env(
         endpoint_omitted=not bool(endpoint), proto=proto, signal=signal
     ):
-        if proto == "grpc":
+        exporter_cls = _load_exporter_class("grpc" if is_grpc else "http", signal)
+        if is_grpc:
             import grpc
 
-            grpc_cls: Any
-            if signal == "TRACES":
-                from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import (
-                    OTLPSpanExporter as GrpcTraceExporter,
-                )
-
-                grpc_cls = GrpcTraceExporter
-            elif signal == "METRICS":
-                from opentelemetry.exporter.otlp.proto.grpc.metric_exporter import (
-                    OTLPMetricExporter as GrpcMetricExporter,
-                )
-
-                grpc_cls = GrpcMetricExporter
-            else:
-                from opentelemetry.exporter.otlp.proto.grpc._log_exporter import (
-                    OTLPLogExporter as GrpcLogExporter,
-                )
-
-                grpc_cls = GrpcLogExporter
-
-            grpc_comp_map = {
-                "gzip": grpc.Compression.Gzip,
-                "deflate": grpc.Compression.Deflate,
-                "none": grpc.Compression.NoCompression,
-            }
-            grpc_kwargs: dict[str, Any] = {
-                "compression": grpc_comp_map.get(comp_name, grpc.Compression.Gzip),
-                "timeout": float(resolved_timeout),
-            }
-            if endpoint:
-                grpc_ep, grpc_insecure = _resolve_grpc_endpoint_and_insecure(
-                    endpoint, signal=signal
-                )
-                grpc_kwargs["endpoint"] = grpc_ep
-                if grpc_insecure is not None:
-                    grpc_kwargs["insecure"] = grpc_insecure
-            if resolved_headers:
-                grpc_kwargs["headers"] = resolved_headers
-            return grpc_cls(**grpc_kwargs)
-
-        from opentelemetry.exporter.otlp.proto.http import Compression
-
-        http_cls: Any
-        if signal == "TRACES":
-            from opentelemetry.exporter.otlp.proto.http.trace_exporter import (
-                OTLPSpanExporter as HttpTraceExporter,
-            )
-
-            http_cls = HttpTraceExporter
-        elif signal == "METRICS":
-            from opentelemetry.exporter.otlp.proto.http.metric_exporter import (
-                OTLPMetricExporter as HttpMetricExporter,
-            )
-
-            http_cls = HttpMetricExporter
+            comp_enum: Any = grpc.Compression
         else:
-            from opentelemetry.exporter.otlp.proto.http._log_exporter import (
-                OTLPLogExporter as HttpLogExporter,
-            )
+            from opentelemetry.exporter.otlp.proto.http import Compression
 
-            http_cls = HttpLogExporter
+            comp_enum = Compression
 
-        http_comp_map = {
-            "gzip": Compression.Gzip,
-            "deflate": Compression.Deflate,
-            "none": Compression.NoCompression,
+        comp_map = {
+            "gzip": comp_enum.Gzip,
+            "deflate": comp_enum.Deflate,
+            "none": comp_enum.NoCompression,
         }
-        http_kwargs: dict[str, Any] = {
-            "compression": http_comp_map.get(comp_name, Compression.Gzip),
+        kwargs: dict[str, Any] = {
+            "compression": comp_map.get(comp_name, comp_enum.Gzip),
             "timeout": float(resolved_timeout),
         }
         if endpoint:
-            http_ep = endpoint if "://" in endpoint else f"http://{endpoint}"
-            http_kwargs["endpoint"] = (
-                http_ep
-                if preserve_endpoint_path
-                else _append_http_signal_path(http_ep, signal_path)
-            )
+            if is_grpc:
+                grpc_ep, grpc_insecure = _resolve_grpc_endpoint_and_insecure(
+                    endpoint, signal=signal
+                )
+                kwargs["endpoint"] = grpc_ep
+                if grpc_insecure is not None:
+                    kwargs["insecure"] = grpc_insecure
+            else:
+                http_ep = endpoint if "://" in endpoint else f"http://{endpoint}"
+                kwargs["endpoint"] = (
+                    http_ep
+                    if preserve_endpoint_path
+                    else _append_http_signal_path(http_ep, signal_path)
+                )
         if resolved_headers:
-            http_kwargs["headers"] = resolved_headers
-        return http_cls(**http_kwargs)
+            kwargs["headers"] = resolved_headers
+        return exporter_cls(**kwargs)
 
 
 def _build_otlp_exporter(

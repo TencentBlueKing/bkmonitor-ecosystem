@@ -1,4 +1,4 @@
-"""Runtime configuration, safe primitive helpers, per-span tracking, and deferred finalization state."""
+"""Runtime configuration, safe primitive helpers, and per-span tracking state."""
 
 from __future__ import annotations
 
@@ -20,12 +20,13 @@ from typing import Any
 
 from opentelemetry import context
 from opentelemetry.trace import Span, Status, StatusCode
+from opentelemetry.util.genai.types import ContentCapturingMode
+from opentelemetry.util.genai.utils import get_content_capturing_mode
 
 logger = logging.getLogger("bkm_llm_sdk.decorators")
 
 _TRACER_NAME = "bkm_llm_sdk.decorators"
 _CONTEXT_ATTRIBUTES_KEY = context.create_key("bkmonitor.llm.context_attributes")
-_CAPTURE_ENABLED_VALUES = {"SPAN_ONLY", "SPAN_AND_EVENT", "TRUE", "1", "YES", "ON"}
 _DEFAULT_MAX_CAPTURE_CHARS = 65536
 _UNSET_STREAM_CAPTURE_CHARS = 1_048_576
 _MAX_FALLBACK_IDS = 4096
@@ -34,8 +35,8 @@ _INT64_MAX = (1 << 63) - 1
 _MISSING = object()
 
 _ANNOTATED_LOCK = threading.Lock()
-_ANNOTATED_SPANS: weakref.WeakSet[Span] = weakref.WeakSet()
-_ANNOTATED_SPAN_IDS: OrderedDict[int, None] = OrderedDict()
+_ANNOTATED_FIELDS: weakref.WeakKeyDictionary[Span, set[str]] = weakref.WeakKeyDictionary()
+_ANNOTATED_FIELD_IDS: OrderedDict[int, set[str]] = OrderedDict()
 
 _MAX_DEFERRED_FINALIZERS = 4096
 _DEFERRED_FINALIZE_QUEUE: deque[Any] = deque()
@@ -49,39 +50,29 @@ _EXPORT_TLS = threading.local()
 _RUNTIME_CAPTURE_CONTENT: bool | None = None
 _RUNTIME_MAX_CAPTURE_CHARS: int | None = None
 
+IdentityValue = str | int | uuid.UUID | None
 
-def _merge_context_attributes(
-    ctx: Any, attrs: Mapping[str, Any]
-) -> Any:
+
+def _merge_context_attributes(ctx: Any, attrs: Mapping[str, Any]) -> Any:
     """Return a new OTel context with ``attrs`` merged into ``_CONTEXT_ATTRIBUTES_KEY``."""
     if not attrs:
         return ctx
     prev_attrs = context.get_value(_CONTEXT_ATTRIBUTES_KEY, context=ctx)
     merged_attrs = dict(prev_attrs) if isinstance(prev_attrs, Mapping) else {}
     merged_attrs.update(attrs)
-    return context.set_value(
-        _CONTEXT_ATTRIBUTES_KEY,
-        MappingProxyType(merged_attrs),
-        context=ctx,
-    )
+    return context.set_value(_CONTEXT_ATTRIBUTES_KEY, MappingProxyType(merged_attrs), context=ctx)
 
 
-def _gc_phase_callback(
-    phase: str,
-    _info: Any,
-    *,
-    _get_ident: Callable[[], int] = threading.get_ident,
-    _active_threads: dict[int, int] = _GC_ACTIVE_THREADS,
-) -> None:
-    tid = _get_ident()
+def _gc_phase_callback(phase: str, _info: Any) -> None:
+    tid = threading.get_ident()
     if phase == "start":
-        _active_threads[tid] = _active_threads.get(tid, 0) + 1
+        _GC_ACTIVE_THREADS[tid] = _GC_ACTIVE_THREADS.get(tid, 0) + 1
     else:
-        remaining = _active_threads.get(tid, 0) - 1
-        if remaining <= 0:
-            _active_threads.pop(tid, None)
+        depth = _GC_ACTIVE_THREADS.get(tid, 0) - 1
+        if depth <= 0:
+            _GC_ACTIVE_THREADS.pop(tid, None)
         else:
-            _active_threads[tid] = remaining
+            _GC_ACTIVE_THREADS[tid] = depth
 
 
 def _ensure_gc_callback_registered() -> None:
@@ -99,6 +90,19 @@ def _ensure_gc_callback_registered() -> None:
 _ensure_gc_callback_registered()
 
 
+def _reset_after_fork() -> None:
+    _GC_ACTIVE_THREADS.clear()
+    _DEFERRED_FINALIZE_QUEUE.clear()
+    _EXPORT_TLS.depth = 0
+
+
+if hasattr(os, "register_at_fork"):
+    try:
+        os.register_at_fork(after_in_child=_reset_after_fork)
+    except Exception:
+        pass
+
+
 def _mark_export_enter() -> None:
     _EXPORT_TLS.depth = getattr(_EXPORT_TLS, "depth", 0) + 1
 
@@ -109,7 +113,10 @@ def _mark_export_exit() -> None:
 
 
 def _is_in_gc_or_reentrant_export() -> bool:
-    return threading.get_ident() in _GC_ACTIVE_THREADS or getattr(_EXPORT_TLS, "depth", 0) > 0
+    return (
+        _GC_ACTIVE_THREADS.get(threading.get_ident(), 0) > 0
+        or getattr(_EXPORT_TLS, "depth", 0) > 0
+    )
 
 
 def _enqueue_deferred_callable(fn: Callable[[], None]) -> None:
@@ -123,20 +130,10 @@ def _enqueue_deferred_callable(fn: Callable[[], None]) -> None:
         pass
 
 
-def _clear_deferred_after_fork() -> None:
-    _DEFERRED_FINALIZE_QUEUE.clear()
-
-
-if hasattr(os, "register_at_fork"):
-    os.register_at_fork(after_in_child=_clear_deferred_after_fork)
-
-
 def _drain_deferred_finalizers() -> None:
     if _is_in_gc_or_reentrant_export():
         return
     while _DEFERRED_FINALIZE_QUEUE:
-        if _is_in_gc_or_reentrant_export():
-            break
         try:
             item = _DEFERRED_FINALIZE_QUEUE.popleft()
         except IndexError:
@@ -208,27 +205,11 @@ def _should_capture_content() -> bool:
     otel_flag = os.environ.get("OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT")
     if otel_flag is None or not otel_flag.strip():
         return True
-    return otel_flag.strip().upper() in _CAPTURE_ENABLED_VALUES
-
-
-_ORIG_SHOULD_CAPTURE_CONTENT = _should_capture_content
-_ORIG_MAX_STREAM_CAPTURE_CHARS = _max_stream_capture_chars
-
-
-def get_should_capture_content() -> bool:
-    pkg = sys.modules.get("bkm_llm_sdk.decorators")
-    fn: Callable[[], bool] | None = getattr(pkg, "_should_capture_content", None) if pkg is not None else None
-    if callable(fn) and fn is not _ORIG_SHOULD_CAPTURE_CONTENT:
-        return fn()
-    return _should_capture_content()
-
-
-def get_max_stream_capture_chars() -> int:
-    pkg = sys.modules.get("bkm_llm_sdk.decorators")
-    fn: Callable[[], int] | None = getattr(pkg, "_max_stream_capture_chars", None) if pkg is not None else None
-    if callable(fn) and fn is not _ORIG_MAX_STREAM_CAPTURE_CHARS:
-        return fn()
-    return _max_stream_capture_chars()
+    try:
+        mode = get_content_capturing_mode()
+    except ValueError:
+        return False
+    return mode in (ContentCapturingMode.SPAN_ONLY, ContentCapturingMode.SPAN_AND_EVENT)
 
 
 def _fallback_span_key(span: Span) -> int:
@@ -242,29 +223,41 @@ def _fallback_span_key(span: Span) -> int:
     return id(span)
 
 
-def _mark_output_annotated(span: Span) -> None:
+def _mark_annotated_fields(span: Span, *fields: str) -> None:
+    if not fields:
+        return
     with _ANNOTATED_LOCK:
         try:
-            _ANNOTATED_SPANS.add(span)
+            existing = _ANNOTATED_FIELDS.get(span)
+            if existing is None:
+                existing = set()
+                _ANNOTATED_FIELDS[span] = existing
+            existing.update(fields)
             return
         except TypeError:
             pass
         key = _fallback_span_key(span)
-        _ANNOTATED_SPAN_IDS[key] = None
-        _ANNOTATED_SPAN_IDS.move_to_end(key)
-        while len(_ANNOTATED_SPAN_IDS) > _MAX_FALLBACK_IDS:
-            _ANNOTATED_SPAN_IDS.popitem(last=False)
+        existing = _ANNOTATED_FIELD_IDS.get(key)
+        if existing is None:
+            existing = set()
+            _ANNOTATED_FIELD_IDS[key] = existing
+        existing.update(fields)
+        _ANNOTATED_FIELD_IDS.move_to_end(key)
+        while len(_ANNOTATED_FIELD_IDS) > _MAX_FALLBACK_IDS:
+            _ANNOTATED_FIELD_IDS.popitem(last=False)
 
 
-def _consume_output_annotated(span: Span) -> bool:
+def _consume_annotated_fields(span: Span) -> set[str]:
     with _ANNOTATED_LOCK:
         try:
-            if span in _ANNOTATED_SPANS:
-                _ANNOTATED_SPANS.discard(span)
-                return True
-            return False
+            fields = _ANNOTATED_FIELDS.pop(span, None)
+            if fields is not None:
+                return fields
+            return set()
         except TypeError:
-            return _ANNOTATED_SPAN_IDS.pop(_fallback_span_key(span), _MISSING) is not _MISSING
+            pass
+        fields = _ANNOTATED_FIELD_IDS.pop(_fallback_span_key(span), None)
+        return fields if fields is not None else set()
 
 
 def _safe_str(value: Any) -> str:
@@ -274,87 +267,57 @@ def _safe_str(value: Any) -> str:
         return f"<{type(value).__name__}>"
 
 
-def _safe_json(value: Any) -> str:
-    if isinstance(value, str):
-        return value
+def _safe_json(obj: Any) -> str:
     try:
-        return json.dumps(value, ensure_ascii=False, separators=(",", ":"), default=_safe_str)
+        return json.dumps(obj, ensure_ascii=False, default=_safe_str)
     except Exception:
-        return _safe_str(value)
+        return _safe_str(obj)
 
 
 def _safe_int(value: Any) -> int | None:
-    if value is None or isinstance(value, bool):
+    if isinstance(value, bool) or value is None:
         return None
+    if isinstance(value, int):
+        return value
     try:
         return int(value)
-    except Exception:
+    except (TypeError, ValueError):
         return None
+
+
+def _enum_or_str(value: Any) -> str | None:
+    if value is None:
+        return None
+    if isinstance(value, Enum):
+        value = value.value
+    if isinstance(value, str):
+        return value or None
+    return _safe_str(value) or None
 
 
 def _extract_attr(obj: Any, key: str, default: Any = None) -> Any:
-    try:
-        if isinstance(obj, dict):
+    if obj is None:
+        return default
+    if isinstance(obj, Mapping):
+        try:
             return obj.get(key, default)
-        if hasattr(obj, "get") and not isinstance(obj, type):
-            try:
-                from collections.abc import Mapping
-
-                if isinstance(obj, Mapping):
-                    return obj.get(key, default)
-            except Exception:
-                pass
+        except Exception:
+            return default
+    try:
         return getattr(obj, key, default)
     except Exception:
         return default
 
 
-def _enum_or_str(value: Any) -> str:
-    try:
-        if isinstance(value, Enum):
-            return _safe_str(value.value)
-    except Exception:
-        pass
-    return _safe_str(value)
-
-
-def _iter_seq(value: Any) -> list[Any] | None:
-    try:
-        if not isinstance(value, Sequence) or isinstance(value, (str, bytes, bytearray)):
-            return None
-        return list(value)
-    except Exception:
-        return None
-
-
-def _record_span_error(span: Span, exc: BaseException) -> None:
-    try:
-        span.record_exception(exc)
-        span.set_status(Status(StatusCode.ERROR, _safe_str(exc)))
-        span.set_attribute("error.type", type(exc).__qualname__)
-    except Exception as err:
-        logger.debug("Failed to record exception on span: %s", err)
-
-
-def _safe_record_error(span: Span | None, exc: BaseException) -> None:
-    if span is None:
-        return
-    _record_span_error(span, exc)
-
-
-def _safe_end_span(span: Span | None, *, end_time: int | None = None) -> None:
-    if span is None:
-        return
-    try:
-        if end_time is not None:
-            try:
-                span.end(end_time=end_time)
-            except TypeError:
-                span.end()
-        else:
-            span.end()
-    except Exception as err:
-        logger.debug("Failed to end span: %s", err)
+def _iter_seq(value: Any) -> list[Any]:
+    if value is None or isinstance(value, (str, bytes, bytearray, Mapping)):
+        return []
+    if isinstance(value, Sequence):
+        try:
+            return list(value)
+        except Exception:
+            return []
+    return []
 
 
 def _safe_detach(token: object | None) -> None:
@@ -362,81 +325,90 @@ def _safe_detach(token: object | None) -> None:
         return
     try:
         context.detach(token)  # type: ignore[arg-type]
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug("Failed to detach span context: %s", exc)
 
 
-IdentityValue = str | int | uuid.UUID | None
+def _safe_end_span(span: Span | None, *, end_time: int | None = None) -> None:
+    if span is None:
+        return
+    try:
+        if end_time is None:
+            span.end()
+        else:
+            span.end(end_time=end_time)
+    except Exception as exc:
+        logger.debug("Failed to end span: %s", exc)
+
+
+def _safe_record_error(span: Span, exc: BaseException) -> None:
+    try:
+        if not span.is_recording():
+            return
+        if isinstance(exc, Exception):
+            span.record_exception(exc)
+        span.set_status(Status(StatusCode.ERROR, _safe_str(exc)))
+        span.set_attribute("error.type", type(exc).__qualname__)
+    except Exception as err:
+        logger.debug("Failed to record error on span: %s", err)
 
 
 def _clean_identity_str(value: IdentityValue) -> str | None:
-    """Normalize an identity value (session_id / conversation_id / user_id) to a stripped non-empty str."""
     if value is None or isinstance(value, bool):
         return None
-    if isinstance(value, (str, int, uuid.UUID)):
-        try:
-            stripped = (value if isinstance(value, str) else str(value)).strip()
-        except Exception:
+    if isinstance(value, str):
+        cleaned = value.strip()
+        return cleaned or None
+    if isinstance(value, int):
+        if value.bit_length() > 1024:
             return None
-        return stripped or None
+        return str(value)
+    if isinstance(value, uuid.UUID):
+        return str(value)
     return None
 
 
-def _sanitize_context_attributes(attributes: Any) -> dict[str, Any]:
-    """Normalize arbitrary context attributes to OTel-safe primitives (fail-open)."""
-    if attributes is None:
+def _is_valid_attr_scalar(val: Any) -> bool:
+    if isinstance(val, bool):
+        return True
+    if isinstance(val, int):
+        return _INT64_MIN <= val <= _INT64_MAX
+    if isinstance(val, float):
+        return math.isfinite(val)
+    if isinstance(val, str):
+        return True
+    return False
+
+
+def _sanitize_context_attributes(
+    attributes: Mapping[str, Any] | None,
+) -> dict[str, Any]:
+    if not isinstance(attributes, Mapping):
         return {}
-    try:
-        if isinstance(attributes, Mapping) or callable(getattr(attributes, "items", None)):
-            pairs_source = attributes.items()
-        elif not isinstance(attributes, (str, bytes, bytearray)):
-            pairs_source = attributes
-        else:
-            return {}
-        raw_items: list[tuple[Any, Any]] = []
-        for pair in pairs_source:
-            if isinstance(pair, (str, bytes, bytearray)):
-                return {}
-            key, value = pair
-            raw_items.append((key, value))
-    except Exception:
-        return {}
-
-    out: dict[str, Any] = {}
-    for raw_key, value in raw_items:
-        if raw_key is None or value is None:
+    clean: dict[str, Any] = {}
+    for raw_key, raw_val in attributes.items():
+        if not isinstance(raw_key, str):
             continue
-        try:
-            clean_key = (raw_key if isinstance(raw_key, str) else str(raw_key)).strip()
-        except Exception:
+        key = raw_key.strip()
+        if not key or raw_val is None:
             continue
-        if not clean_key:
-            continue
-
-        if clean_key in {"user.id", "gen_ai.conversation.id"}:
-            cleaned_id = _clean_identity_str(value)
-            if cleaned_id is not None:
-                out[clean_key] = cleaned_id
-            continue
-        if clean_key == "gen_ai.session.id":
-            cleaned_id = _clean_identity_str(value)
-            if cleaned_id is not None:
-                out.setdefault("gen_ai.conversation.id", cleaned_id)
-            continue
-
-        try:
-            if isinstance(value, bool):
-                out[clean_key] = value
-            elif isinstance(value, int):
-                out[clean_key] = value if (_INT64_MIN <= value <= _INT64_MAX) else _safe_str(value)
-            elif isinstance(value, float):
-                out[clean_key] = value if math.isfinite(value) else _safe_str(value)
-            elif isinstance(value, str):
-                out[clean_key] = value
-            elif isinstance(value, uuid.UUID):
-                out[clean_key] = _safe_str(value)
+        if _is_valid_attr_scalar(raw_val):
+            clean[key] = raw_val
+        elif isinstance(raw_val, (list, tuple)):
+            items = list(raw_val)
+            if not items:
+                clean[key] = ()
+                continue
+            first_type = bool if isinstance(items[0], bool) else type(items[0])
+            if first_type in (bool, int, float, str) and all(
+                (type(item) is first_type) and _is_valid_attr_scalar(item)
+                for item in items
+            ):
+                clean[key] = tuple(items)
             else:
-                out[clean_key] = _safe_json(value)
-        except Exception:
-            continue
-    return out
+                clean[key] = _safe_json(items)
+        elif isinstance(raw_val, (Mapping,)):
+            clean[key] = json.dumps(raw_val, ensure_ascii=False, separators=(",", ":"), default=_safe_str)
+        else:
+            clean[key] = _safe_str(raw_val)
+    return clean

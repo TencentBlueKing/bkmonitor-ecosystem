@@ -85,7 +85,7 @@ def run_agent(query: str) -> str:
 
 ### b. `@llm` — 大模型调用
 
-返回 OpenAI、Anthropic、DeepSeek 或 Gemini 标准响应对象或字典，即可自动提取消息、工具调用、Token、缓存命中与首包耗时：
+返回 OpenAI 兼容响应对象或字典（如 OpenAI、DeepSeek、通义千问、vLLM 等兼容接口），即可自动提取消息、工具调用、Token、缓存命中与首包耗时；其他原生 HTTP 格式可通过 `annotate()` 显式补充：
 
 ```python
 import requests

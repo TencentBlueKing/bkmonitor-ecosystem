@@ -8,7 +8,7 @@ import random
 import bkm_llm_sdk
 
 bkm_llm_sdk.init(
-    service_name=os.getenv("OTEL_SERVICE_NAME", "bkmonitor-llm-sdk-langchain"),
+    app_name=os.getenv("OTEL_SERVICE_NAME", "bkmonitor-llm-sdk-langchain"),
 )
 
 from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage

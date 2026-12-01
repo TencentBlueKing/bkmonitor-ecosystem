@@ -6,7 +6,6 @@ from collections.abc import Callable
 from typing import Any, ParamSpec, TypeVar, overload
 
 from ._core import _make_decorator, annotate
-from ._messages import _has_content_blocks  # noqa: F401
 from ._state import (
     IdentityValue,
     _drain_deferred_finalizers,  # noqa: F401
@@ -84,7 +83,7 @@ def llm(
     model: str | None = None,
     provider: str | None = None,
 ) -> Any:
-    """Decorate an LLM call (`chat` span with OpenAI/Anthropic/Gemini-compatible usage and message extraction)."""
+    """Decorate an LLM call (`chat` span with OpenAI-compatible usage/message extraction; use `annotate()` for custom HTTP formats)."""
     dec = _make_decorator("chat", name=name, model=model, provider=provider)
     return dec(func) if func is not None else dec
 

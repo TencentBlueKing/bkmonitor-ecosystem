@@ -109,7 +109,8 @@ def _activate_instrumentors(
             inst = inst_cls()
             if not getattr(inst, "is_instrumented_by_opentelemetry", False):
                 inst.instrument()
-            activated.append(ep.name)
+            if getattr(inst, "is_instrumented_by_opentelemetry", False):
+                activated.append(ep.name)
         except Exception as exc:
             logger.debug("Skipped instrumentor %s: %s", getattr(ep, "name", ep), exc)
 
@@ -125,11 +126,7 @@ def _setup_metrics_provider(
     resolved_api_key: str | None,
     explicit_api_key: bool,
     headers: Mapping[str, str] | str | None,
-    compression: str | None,
-    timeout_sec: float | None,
-    explicit_export_timeout_ms: int | float | None,
     metric_exporter: Any,
-    metric_export_interval_millis: int | float | None,
     shutdown_meter_providers: weakref.WeakSet[object],
     build_metric_exporter: Callable[..., MetricExporter] = _build_otlp_metric_exporter,
     metric_reader_cls: Any = PeriodicExportingMetricReader,
@@ -175,38 +172,29 @@ def _setup_metrics_provider(
                     api_key=resolved_api_key,
                     protocol=m_proto,
                     headers=headers,
-                    compression=compression,
                     explicit_api_key=explicit_api_key,
                     is_metrics_endpoint=is_m_ep,
-                    timeout=timeout_sec,
                 )
                 built_exporter: MetricExporter = owned_metric_exporter
             else:
                 built_exporter = metric_exporter
 
-            interval_ms = _parse_positive_number(
-                metric_export_interval_millis,
-                name="metric_export_interval_millis",
-                scale_to_sec=1e-3,
-            )
-            if interval_ms is None:
-                interval_ms = _parse_positive_number(
+            interval_ms = (
+                _parse_positive_number(
                     os.environ.get("OTEL_METRIC_EXPORT_INTERVAL"),
                     name="OTEL_METRIC_EXPORT_INTERVAL",
                     scale_to_sec=1e-3,
                 )
-            if interval_ms is None:
-                interval_ms = _DEFAULT_METRIC_EXPORT_INTERVAL_MS
-
-            metric_timeout_ms: int | float | None = explicit_export_timeout_ms
-            if metric_timeout_ms is None:
-                metric_timeout_ms = _parse_positive_number(
+                or _DEFAULT_METRIC_EXPORT_INTERVAL_MS
+            )
+            metric_timeout_ms = (
+                _parse_positive_number(
                     os.environ.get("OTEL_METRIC_EXPORT_TIMEOUT"),
                     name="OTEL_METRIC_EXPORT_TIMEOUT",
                     scale_to_sec=1e-3,
                 )
-            if metric_timeout_ms is None:
-                metric_timeout_ms = 30000
+                or 30000
+            )
 
             reader = metric_reader_cls(
                 built_exporter,
@@ -256,13 +244,7 @@ def _setup_logs_provider(
     resolved_api_key: str | None,
     explicit_api_key: bool,
     headers: Mapping[str, str] | str | None,
-    compression: str | None,
-    timeout_sec: float | None,
     disable_batch: bool,
-    explicit_queue_size: int | None,
-    explicit_batch_size: int | None,
-    explicit_schedule_delay_ms: int | float | None,
-    explicit_export_timeout_ms: int | float | None,
     log_exporter: LogRecordExporter | None,
     attach_logging_handler: bool,
     log_level: int,
@@ -332,10 +314,8 @@ def _setup_logs_provider(
                 api_key=resolved_api_key,
                 protocol=l_proto,
                 headers=headers,
-                compression=compression,
                 explicit_api_key=explicit_api_key,
                 is_logs_endpoint=is_l_ep,
-                timeout=timeout_sec,
             )
             inner_log_exporter: LogRecordExporter = owned_log_exporter
         else:
@@ -347,10 +327,6 @@ def _setup_logs_provider(
             blrp_kwargs = _resolve_batch_processor_kwargs(
                 env_prefix="OTEL_BLRP",
                 default_schedule_delay_ms=1000,
-                explicit_queue_size=explicit_queue_size,
-                explicit_batch_size=explicit_batch_size,
-                explicit_schedule_delay_ms=explicit_schedule_delay_ms,
-                explicit_export_timeout_ms=explicit_export_timeout_ms,
             )
             log_proc = batch_log_processor_cls(inner_log_exporter, **blrp_kwargs)
 

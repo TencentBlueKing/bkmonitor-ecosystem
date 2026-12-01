@@ -106,7 +106,7 @@ def test_init_with_in_memory_exporter_and_default_env() -> None:
     mem = InMemorySpanExporter()
     with patch.dict(os.environ, {}, clear=True):
         activated = bkm_llm_sdk.init(
-            service_name="test-agent",
+            app_name="test-agent",
             exporter=mem,
             instrumentors=[],
         )
@@ -195,11 +195,10 @@ def test_gzip_compression_and_batch_size_defaults() -> None:
 
     trace._TRACER_PROVIDER = None
     trace._TRACER_PROVIDER_SET_ONCE._done = False
-    with patch.dict(os.environ, {}, clear=True):
+    with patch.dict(os.environ, {"OTEL_BSP_MAX_EXPORT_BATCH_SIZE": "32"}, clear=True):
         bkm_llm_sdk.init(
             app_name="batch-custom-test",
             exporter=mem,
-            max_export_batch_size=32,
             instrumentors=[],
         )
         provider = trace.get_tracer_provider()
@@ -279,6 +278,7 @@ def test_activate_instrumentors_skips_google_adk_when_native_otel_present() -> N
 
         def instrument(self) -> None:
             instrument_calls.append("google-adk")
+            self.is_instrumented_by_opentelemetry = True
 
     class FakeEntryPoint:
         name = "google-adk"
@@ -593,6 +593,7 @@ def test_google_adk_probe_and_instrumentor_activation_fail_open() -> None:
 
         def instrument(self) -> None:
             activated_calls.append("langchain")
+            self.is_instrumented_by_opentelemetry = True
 
     class FakeAdkEp:
         name = "google_adk"
@@ -632,6 +633,7 @@ def test_google_adk_probe_and_instrumentor_activation_fail_open() -> None:
 
         def instrument(self) -> None:
             activated_calls.append("google_adk")
+            self.is_instrumented_by_opentelemetry = True
 
     class FakeAdkCallableEp:
         name = "google_adk"
@@ -718,34 +720,36 @@ def test_bsp_env_reconciliation_and_invalid_numeric_fallbacks(caplog, monkeypatc
         finally:
             _cleanup()
 
-    # 3. init(max_export_batch_size=4096) (> default queue 2048) grows default queue to 4096
+    # 3. OTEL_BSP_MAX_EXPORT_BATCH_SIZE=4096 (> default queue 2048) grows default queue to 4096
     monkeypatch.delenv("OTEL_BSP_MAX_QUEUE_SIZE", raising=False)
+    monkeypatch.setenv("OTEL_BSP_MAX_EXPORT_BATCH_SIZE", "4096")
     try:
-        q, b, _, _ = _reset_and_get_bsp(max_export_batch_size=4096)
+        q, b, _, _ = _reset_and_get_bsp()
         assert (q, b) == (4096, 4096)
     finally:
         _cleanup()
 
-    # 4. Contradictory explicit queue=32 and batch=128 clamps batch=32 with warning
+    # 4. Contradictory env queue=32 and batch=128 clamps batch=32 with warning
+    monkeypatch.setenv("OTEL_BSP_MAX_QUEUE_SIZE", "32")
+    monkeypatch.setenv("OTEL_BSP_MAX_EXPORT_BATCH_SIZE", "128")
     caplog.clear()
     with caplog.at_level(logging.WARNING, logger="bkm_llm_sdk.sdk"):
         try:
-            q, b, _, _ = _reset_and_get_bsp(max_queue_size=32, max_export_batch_size=128)
+            q, b, _, _ = _reset_and_get_bsp()
             assert (q, b) == (32, 32)
             assert any("exceeds max_queue_size" in r.message for r in caplog.records)
         finally:
             _cleanup()
 
-    # 5. Invalid schedule_delay_millis / export_timeout_millis / OTEL env values fall back safely
-    monkeypatch.setenv("OTEL_BSP_SCHEDULE_DELAY", "0")
+    # 5. Invalid OTEL env values fall back safely
+    monkeypatch.delenv("OTEL_BSP_MAX_QUEUE_SIZE", raising=False)
+    monkeypatch.delenv("OTEL_BSP_MAX_EXPORT_BATCH_SIZE", raising=False)
     monkeypatch.setenv("OTEL_BSP_EXPORT_TIMEOUT", "-50")
     monkeypatch.setenv("OTEL_EXPORTER_OTLP_TIMEOUT", "abc")
-    for bad_delay in (0, -10, True, float("nan"), float("inf")):
+    for bad_delay in ("0", "-10", "nan", "inf"):
+        monkeypatch.setenv("OTEL_BSP_SCHEDULE_DELAY", bad_delay)
         try:
-            q, b, d, t = _reset_and_get_bsp(
-                schedule_delay_millis=bad_delay,  # type: ignore[arg-type]
-                export_timeout_millis=-100,
-            )
+            q, b, d, t = _reset_and_get_bsp()
             assert (q, b, d, t) == (2048, 64, 5000, 30000)
         finally:
             _cleanup()
@@ -1054,7 +1058,6 @@ def test_oversized_ints_logging_guard_and_span_limits_env_fallback(monkeypatch, 
     bkm_llm_sdk.init(
         app_name="oversize-guard",
         disable_batch=False,
-        max_queue_size=1 << 20000,
         max_span_attribute_length=120000,
         exporter=mem,
         instrumentors=[],
@@ -1173,12 +1176,11 @@ def test_metrics_default_in_memory_and_otlp_endpoint_strip() -> None:
         trace._TRACER_PROVIDER_SET_ONCE._done = False
 
     # 2. Default OTLP init strips /v1/traces cleanly and sets MeterProvider targeting /v1/metrics with x-bk-token
-    with patch.dict(os.environ, {}, clear=True):
+    with patch.dict(os.environ, {"OTEL_METRIC_EXPORT_INTERVAL": "15000"}, clear=True):
         bkm_llm_sdk.init(
             app_name="prod-metrics-app",
             api_endpoint="http://127.0.0.1:4318/v1/traces",
             api_key="tok-m",
-            metric_export_interval_millis=15000,
             instrumentors=[],
         )
         try:
@@ -1359,7 +1361,6 @@ def test_metrics_reinit_after_shutdown_leaks_zero_threads() -> None:
         app_name="reinit-metrics",
         api_endpoint="http://127.0.0.1:4318",
         metric_exporter=NoopMetricExporter(),
-        metric_export_interval_millis=60000,
         instrumentors=[],
     )
     bkm_llm_sdk.shutdown()
@@ -1868,25 +1869,18 @@ def test_trace_context_sync_async_nesting_and_composed_baggage_predicate() -> No
 
     assert "trace_context" in bkm_llm_sdk.__all__
 
-    def _custom_predicate(key: str) -> bool:
-        if key == "boom.key":
-            raise RuntimeError("predicate failure")
-        return key == "tenant.id"
-
     mem = InMemorySpanExporter()
     bkm_llm_sdk.init(
         app_name="trace-context-test",
         disable_batch=True,
         exporter=mem,
         instrumentors=[],
-        baggage_predicate=_custom_predicate,
     )
     try:
         tracer = otel_trace.get_tracer("test.trace_context")
 
-        # 1. Sync nested partial override & restore + custom baggage_predicate composition
+        # 1. Sync nested partial override & restore (non-default baggage keys are ignored)
         outer_ctx = otel_baggage.set_baggage("tenant.id", "t-99", context=otel_context.get_current())
-        outer_ctx = otel_baggage.set_baggage("boom.key", "ignored", context=outer_ctx)
         tok = otel_context.attach(outer_ctx)
         try:
             with bkm_llm_sdk.trace_context(session_id="conv-1", user_id="user-1"):
@@ -1942,9 +1936,8 @@ def test_trace_context_sync_async_nesting_and_composed_baggage_predicate() -> No
     by_name = {span.name: (span.attributes or {}) for span in mem.get_finished_spans()}
     assert by_name["sync-outer"]["gen_ai.conversation.id"] == "conv-1"
     assert by_name["sync-outer"]["user.id"] == "user-1"
-    assert by_name["sync-outer"]["tenant.id"] == "t-99"
+    assert "tenant.id" not in by_name["sync-outer"]
     assert "gen_ai.session.id" not in by_name["sync-outer"]
-    assert "boom.key" not in by_name["sync-outer"]
 
     assert by_name["sync-inner"]["gen_ai.conversation.id"] == "conv-1"
     assert by_name["sync-inner"]["user.id"] == "user-2"
@@ -2125,3 +2118,54 @@ def test_trace_context_custom_attributes_as_baggage_isolation_and_coexistence() 
     assert cattrs["gen_ai.conversation.id"] == "conv-coexist"
     assert cattrs["user.id"] == "user-coexist"
     assert cattrs["tenant.id"] == "t-coexist"
+
+
+def test_capture_content_matches_upstream_otel_enum(monkeypatch) -> None:
+    """Manual decorators must match LoongSuite's ContentCapturingMode semantics (e.g. 'true' -> NO_CONTENT)."""
+    from bkm_llm_sdk.decorators._state import _should_capture_content
+
+    monkeypatch.delenv("BKMONITOR_LLM_TRACE_CONTENT", raising=False)
+    monkeypatch.setenv("OTEL_SEMCONV_STABILITY_OPT_IN", "gen_ai_latest_experimental")
+    try:
+        from opentelemetry.util.genai._configuration import is_experimental_mode
+
+        is_experimental_mode.cache_clear()
+    except Exception:
+        pass
+
+    for raw_val, expected in (
+        ("true", False),
+        ("TRUE", False),
+        ("NO_CONTENT", False),
+        ("EVENT_ONLY", False),
+        ("SPAN_ONLY", True),
+        ("SPAN_AND_EVENT", True),
+    ):
+        monkeypatch.setenv("OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT", raw_val)
+        assert _should_capture_content() is expected, f"mismatch for {raw_val!r}"
+
+
+def test_activate_instrumentors_skips_unactivated_on_dependency_conflict() -> None:
+    """BaseInstrumentor skipping on missing dependencies must not be reported as activated."""
+    from opentelemetry.instrumentation.instrumentor import BaseInstrumentor
+
+    from bkm_llm_sdk import sdk as sdk_mod
+
+    class MissingDepInstrumentor(BaseInstrumentor):
+        def instrumentation_dependencies(self):
+            return ("nonexistent-pkg-for-bkm-test >= 99.0.0",)
+
+        def _instrument(self, **kwargs):
+            pass
+
+        def _uninstrument(self, **kwargs):
+            pass
+
+    class ProbeEp:
+        name = "probe"
+
+        def load(self):
+            return MissingDepInstrumentor
+
+    with patch.object(sdk_mod, "entry_points", return_value=[ProbeEp()]):
+        assert sdk_mod._activate_instrumentors() == []
