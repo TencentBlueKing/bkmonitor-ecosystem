@@ -1,0 +1,97 @@
+# 扩展配置
+
+`bkm_llm_sdk.init()` 常规接入只需传入 `app_name`、`api_endpoint` 和 `api_key`，其余能力通过以下常用关键字参数按需调整。
+
+## 0x01 `init()` 常用可选参数
+
+| 参数 | 默认值 | 说明 |
+| --- | --- | --- |
+| `enabled` | `True` | 设为 `False` 时关闭采集并跳过初始化 |
+| `capture_content` | `True` | 设为 `False` 时开启脱敏，不上报消息输入与输出正文 |
+| `max_span_attribute_length` | `65536` | 单条属性与流式捕获字符截断上限 |
+| `headers` | `None` | 自定义上报请求头，支持字典或 `k=v,k2=v2` 字符串 |
+| `enable_metrics` | `True` | 是否上报 OTLP Metrics 指标 |
+| `enable_logs` | `False` | 设为 `True` 时启用 OTLP Logs 并桥接 Python `logging` |
+| `instrumentors` | `None` | 显式指定要激活的插件列表，不传时自动发现已安装插件 |
+| `disabled_instrumentors` | `None` | 显式禁用的插件列表 |
+
+## 0x02 会话与用户透传
+
+`bkm_llm_sdk.trace_context()` 用于在请求入口为整条调用链注入会话 ID、用户 ID 和自定义业务维度：
+
+| 参数 | 类型 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `session_id` | `str \| int \| UUID \| None` | `None` | 会话 ID，用于蓝鲸监控按会话聚合多轮对话 |
+| `user_id` | `str \| int \| UUID \| None` | `None` | 用户 ID，用于按用户筛选和检索 |
+| `attributes` | `Mapping[str, Any] \| None` | `None` | 自定义业务维度（如 `tenant.id`），仅当前进程内生效 |
+| `as_baggage` | `bool` | `True` | 是否将 `session_id` 与 `user_id` 自动透传给下游微服务 |
+
+异步流式响应需将 `trace_context()` 放在生成器迭代内部：
+
+```python
+from collections.abc import AsyncIterator
+import bkm_llm_sdk
+
+
+async def event_generator(sess_id: str, uid: str) -> AsyncIterator[str]:
+    async with bkm_llm_sdk.trace_context(session_id=sess_id, user_id=uid):
+        async for chunk in my_agent.astream({"messages": [("user", "你好")]}):
+            yield f"data: {chunk}\n\n"
+```
+
+- LangChain、LiteLLM 与手写 LangGraph `StateGraph` 默认无 Agent 根节点，可按需在入口叠加 `@agent` 和 `trace_context()`。
+- Google ADK、AgentScope、CrewAI 与 LangGraph `create_react_agent` 自带 Agent 根节点，直接外包 `trace_context()` 即可，勿再叠加 `@agent`。
+- Google ADK 原生埋点不写入 `user.id`，需通过 `trace_context(user_id=...)` 补充；提交线程池任务时需配合 `contextvars.copy_context().run(...)` 传递上下文。
+
+## 0x03 装饰器参数说明
+
+所有装饰器参数均为可选关键字参数（`name` 默认取函数名），支持无参使用，兼容同步函数、异步函数、生成器与可调用对象。
+
+| 装饰器或函数 | 可选参数 | 说明 |
+| --- | --- | --- |
+| `@agent` | `name`、`session_id`、`user_id` | Agent 入口，`session_id` 与 `user_id` 自动向下透传 |
+| `@llm` | `name`、`model`、`provider` | 模型调用，`model` 不传时从入参或响应中自动提取 |
+| `@embedding` | `name`、`model`、`provider` | 向量化调用，自动提取模型名与输入 Token 用量 |
+| `@tool` | `name` | 工具函数调用，声明 `tool_call_id`（优先）或 `call_id` 形参时自动写入关联 ID *[1]* |
+| `@chain` | `name` | 工作流编排节点 |
+| `@task` | `name` | 自定义处理子步骤 |
+| `annotate()` | `span`、`input_data`、`output_data`、`tags`、`session_id`、`user_id` | 向指定或当前活跃步骤补充或覆盖输入、输出、自定义标签与身份标识 |
+
+- *[1] `@tool` 提取的 `tool_call_id` 或 `call_id` 自动写入 `gen_ai.tool.call.id` 且不计入工具参数，不受 `capture_content=False` 影响。*
+
+`@embedding`、`@chain` 与 `@task` 示例：
+
+```python
+import requests
+from bkm_llm_sdk import chain, embedding, task
+
+
+@embedding(model="text-embedding-3-small", provider="openai")
+def get_embeddings(input: str | list[str]) -> dict:
+    resp = requests.post(
+        "https://api.openai.com/v1/embeddings",
+        headers={"Authorization": "Bearer <模型APIKey>"},
+        json={"model": "text-embedding-3-small", "input": input},
+        timeout=30,
+    )
+    return resp.json()
+
+
+@task
+def format_answer(text: str) -> str:
+    return text.strip()
+
+
+@chain(name="qa_workflow")
+def run_workflow(query: str) -> str:
+    return format_answer(query)
+```
+
+## 0x04 运行注意事项
+
+- `init()` 必须在导入任何框架包之前调用，否则自动插桩钩子不会生效。
+- 短生命周期脚本结束前调用 `bkm_llm_sdk.shutdown()` 优雅刷盘并退出，长驻服务退出时自动刷盘并关闭。
+- 流式调用需完整消费返回的迭代器，才能正确结束记录并统计首包耗时。
+- 进程内已初始化其他 OpenTelemetry SDK 时，本 SDK 会自动复用并共存，不会覆盖宿主配置。
+- CrewAI 需同时安装 `crewai[litellm]` 并在模型上开启 `is_litellm=True`，否则执行线缺少模型与工具调用子步骤；Qwen-Agent 同时使用原生 DashScope 模型时追加 `dashscope` extra（`bkm-llm-sdk[qwen-agent,dashscope]`）。
+- 请勿在同一 Python 环境中同时安装社区版 `opentelemetry-util-genai`，以免与 `loongsuite-otel-util-genai` 冲突。

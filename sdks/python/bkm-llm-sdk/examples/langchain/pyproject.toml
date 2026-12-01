@@ -1,0 +1,12 @@
+[project]
+name = "weather-agent-langchain"
+version = "0.1.0"
+requires-python = ">=3.10"
+dependencies = [
+    "bkm-llm-sdk[langchain]",
+    "langchain-core>=0.3.0",
+    "langchain-openai>=0.2.0",
+]
+
+[tool.uv.sources]
+bkm-llm-sdk = { path = "../..", editable = true }
