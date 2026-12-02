@@ -7,6 +7,7 @@
 # specific language governing permissions and limitations under the License.
 
 """Decorator wrapper engine delegating GenAI lifecycle to LoongSuite ExtendedTelemetryHandler."""
+# pylint: disable=broad-except
 
 from __future__ import annotations
 
@@ -54,7 +55,7 @@ from ._state import (
 logger = logging.getLogger("bkm_llm_sdk.decorators")
 
 P = ParamSpec("P")
-R = TypeVar("R")
+ReturnT = TypeVar("ReturnT")
 
 _HANDLER_LOCK = threading.Lock()
 _CACHED_PROVIDERS: tuple[Any, Any, Any] | None = None
@@ -207,7 +208,7 @@ def _build_spec(
         var_pos = next(
             (p.name for p in parsed_sig.parameters.values() if p.kind == inspect.Parameter.VAR_POSITIONAL), None
         )
-    except Exception:
+    except (TypeError, ValueError):
         sig, strip_param, var_pos = None, None, "args"
     tool_id_params = (
         tuple(p for p in _TOOL_CALL_ID_PARAMS if p in sig.parameters)
@@ -568,7 +569,7 @@ def _wrap_async(func: Callable[..., Any], spec: _CallSpec) -> Any:
     return async_wrapper
 
 
-def _wrap_sync(func: Callable[P, R], spec: _CallSpec) -> Callable[P, R]:
+def _wrap_sync(func: Callable[P, ReturnT], spec: _CallSpec) -> Callable[P, ReturnT]:
     @functools.wraps(func)
     def sync_wrapper(*args: P.args, **kwargs: P.kwargs) -> Any:
         state = _start_call(spec, args, kwargs)
@@ -592,8 +593,8 @@ def _make_decorator(
     provider: str | None = None,
     session_id: IdentityValue = None,
     user_id: IdentityValue = None,
-) -> Callable[[Callable[P, R]], Callable[P, R]]:
-    def decorator(func: Callable[P, R]) -> Callable[P, R]:
+) -> Callable[[Callable[P, ReturnT]], Callable[P, ReturnT]]:
+    def decorator(func: Callable[P, ReturnT]) -> Callable[P, ReturnT]:
         spec = _build_spec(func, operation, name, model, provider, session_id, user_id)
         if inspect.isasyncgenfunction(func):
             return _wrap_async_gen(func, spec)

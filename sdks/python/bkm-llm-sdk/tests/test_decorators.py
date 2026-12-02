@@ -14,6 +14,7 @@ import asyncio
 import gc
 import json
 import time
+from contextlib import ExitStack
 from unittest.mock import patch
 
 import pytest
@@ -28,11 +29,10 @@ from bkm_llm_sdk import sdk as sdk_mod
 
 def _init_mem(**kwargs):
     mem = InMemorySpanExporter()
-    with (
-        patch.object(sdk_mod, "_build_otlp_exporter", return_value=mem),
-        patch.object(sdk_mod, "BatchSpanProcessor", SimpleSpanProcessor),
-        patch.object(sdk_mod, "_activate_instrumentors", return_value=[]),
-    ):
+    with ExitStack() as stack:
+        stack.enter_context(patch.object(sdk_mod, "_build_otlp_exporter", return_value=mem))
+        stack.enter_context(patch.object(sdk_mod, "BatchSpanProcessor", SimpleSpanProcessor))
+        stack.enter_context(patch.object(sdk_mod, "_activate_instrumentors", return_value=[]))
         bkm_llm_sdk.init(service_name="dec-test", enable_metrics=False, **kwargs)
     return mem
 

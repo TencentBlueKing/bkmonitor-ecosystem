@@ -1,4 +1,5 @@
 """Core initialization and lifecycle orchestration for bkm-llm-sdk."""
+# pylint: disable=broad-except
 
 from __future__ import annotations
 
@@ -69,7 +70,7 @@ def _configure_default_env(capture_content: bool | None) -> None:
         from opentelemetry.util.genai._configuration import is_experimental_mode
 
         is_experimental_mode.cache_clear()
-    except Exception:
+    except (ImportError, AttributeError):
         pass
 
     if capture_content is not None:
@@ -99,7 +100,7 @@ def _has_native_google_adk_otel() -> bool:
         return sys.modules["google.adk.telemetry"] is not None
     try:
         return importlib.util.find_spec("google.adk.telemetry") is not None
-    except Exception:
+    except (ImportError, ValueError):
         return False
 
 

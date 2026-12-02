@@ -59,7 +59,8 @@ def _extract_content_parts(content: Any) -> list[MessagePart]:
     if isinstance(content, str):
         return [Text(content=content)] if content else []
     if isinstance(content, Sequence) and not isinstance(content, bytes | bytearray):
-        return [p for item in content if (p := _extract_single_part(item)) is not None]
+        raw_parts = [_extract_single_part(item) for item in content]
+        return [p for p in raw_parts if p is not None]
     return [Text(content=_safe_json(content))]
 
 
@@ -68,7 +69,7 @@ def _parse_json_or_raw(raw: Any) -> Any:
         return raw
     try:
         return json.loads(raw)
-    except Exception:
+    except (TypeError, ValueError):
         return raw
 
 
@@ -77,7 +78,7 @@ def _json_safe(value: Any) -> Any:
         return value
     try:
         return json.loads(json.dumps(value, ensure_ascii=False, default=str))
-    except Exception:
+    except (TypeError, ValueError):
         return _safe_json(value)
 
 
@@ -160,7 +161,7 @@ def _bind_args(
                 if isinstance(extra, dict):
                     for k, v in extra.items():
                         out.setdefault(k, v)
-    except Exception:
+    except (TypeError, ValueError):
         out = {"args": args, **kwargs}
     if strip_param and strip_param in out and args and out[strip_param] is args[0]:
         if not isinstance(args[0], str | bytes | int | float | bool | list | dict):
@@ -209,17 +210,22 @@ def _first_int(obj: Any, *keys: str) -> int | None:
 def _apply_llm_usage(invocation: LLMInvocation, usage: Any) -> None:
     if usage is None:
         return
-    if (in_tok := _first_int(usage, "prompt_tokens", "input_tokens")) is not None:
+    in_tok = _first_int(usage, "prompt_tokens", "input_tokens")
+    if in_tok is not None:
         invocation.input_tokens = in_tok
-    if (out_tok := _first_int(usage, "completion_tokens", "output_tokens")) is not None:
+    out_tok = _first_int(usage, "completion_tokens", "output_tokens")
+    if out_tok is not None:
         invocation.output_tokens = out_tok
     p_details = _get_field(usage, "prompt_tokens_details") or _get_field(usage, "input_tokens_details")
-    if (cache_read := _safe_int(_get_field(p_details, "cached_tokens"))) is not None:
+    cache_read = _safe_int(_get_field(p_details, "cached_tokens"))
+    if cache_read is not None:
         invocation.usage_cache_read_input_tokens = cache_read
-    if (cache_create := _safe_int(_get_field(p_details, "cache_creation_tokens"))) is not None:
+    cache_create = _safe_int(_get_field(p_details, "cache_creation_tokens"))
+    if cache_create is not None:
         invocation.usage_cache_creation_input_tokens = cache_create
     c_details = _get_field(usage, "completion_tokens_details")
-    if (reasoning_tok := _safe_int(_get_field(c_details, "reasoning_tokens"))) is not None:
+    reasoning_tok = _safe_int(_get_field(c_details, "reasoning_tokens"))
+    if reasoning_tok is not None:
         invocation.attributes["gen_ai.usage.reasoning.output_tokens"] = reasoning_tok
 
 
@@ -244,8 +250,10 @@ def _apply_llm_choices(invocation: LLMInvocation, choices: list[Any], *, capture
         fr = _enum_or_str(_get_field(choice, "finish_reason")) or ""
         if fr:
             finish_reasons.append(fr)
-        if capture_content and (out_msg := _choice_to_output_message(choice, fr)) is not None:
-            output_msgs.append(out_msg)
+        if capture_content:
+            out_msg = _choice_to_output_message(choice, fr)
+            if out_msg is not None:
+                output_msgs.append(out_msg)
     if finish_reasons:
         invocation.finish_reasons = finish_reasons
     if output_msgs:
@@ -262,11 +270,13 @@ def _populate_llm_output(
     """Populate response metadata, OpenAI-compatible output messages, and token usage on LLMInvocation."""
     if result is None:
         return
-    if resp_model := _enum_or_str(_get_field(result, "model")):
+    resp_model = _enum_or_str(_get_field(result, "model"))
+    if resp_model:
         invocation.response_model_name = resp_model
         if backfill_request_model:
             invocation.request_model = resp_model
-    if resp_id := _enum_or_str(_get_field(result, "id")):
+    resp_id = _enum_or_str(_get_field(result, "id"))
+    if resp_id:
         invocation.response_id = resp_id
     _apply_llm_usage(invocation, _get_field(result, "usage"))
 

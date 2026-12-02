@@ -188,13 +188,14 @@ def test_metrics_exporter_cleanup_on_reader_error() -> None:
         def shutdown(self) -> None:
             closed.append(self.label)
 
-    with (
-        patch.object(sdk_mod, "_activate_instrumentors", return_value=[]),
-        patch.object(sdk_mod, "_build_otlp_exporter", return_value=InMemorySpanExporter()),
-        patch.object(sdk_mod, "BatchSpanProcessor", SimpleSpanProcessor),
-        patch.object(sdk_mod, "_build_otlp_metric_exporter", return_value=FakeExporter("metric")),
-        patch.object(sdk_mod, "PeriodicExportingMetricReader", side_effect=RuntimeError("reader boom")),
-    ):
+    with ExitStack() as stack:
+        stack.enter_context(patch.object(sdk_mod, "_activate_instrumentors", return_value=[]))
+        stack.enter_context(patch.object(sdk_mod, "_build_otlp_exporter", return_value=InMemorySpanExporter()))
+        stack.enter_context(patch.object(sdk_mod, "BatchSpanProcessor", SimpleSpanProcessor))
+        stack.enter_context(patch.object(sdk_mod, "_build_otlp_metric_exporter", return_value=FakeExporter("metric")))
+        stack.enter_context(
+            patch.object(sdk_mod, "PeriodicExportingMetricReader", side_effect=RuntimeError("reader boom"))
+        )
         bkm_llm_sdk.init(service_name="cleanup-test", enable_metrics=True)
         bkm_llm_sdk.shutdown()
 
@@ -293,10 +294,9 @@ def test_activate_instrumentors_skips_google_adk_and_missing_dep() -> None:
         SimpleNamespace(name="probe", load=lambda: MissingDepInst),
         SimpleNamespace(name="langchain", load=lambda: GoodInst),
     ]
-    with (
-        patch.object(sdk_mod, "entry_points", return_value=eps),
-        patch.object(sdk_mod, "_has_native_google_adk_otel", return_value=True),
-    ):
+    with ExitStack() as stack:
+        stack.enter_context(patch.object(sdk_mod, "entry_points", return_value=eps))
+        stack.enter_context(patch.object(sdk_mod, "_has_native_google_adk_otel", return_value=True))
         assert sdk_mod._activate_instrumentors() == ["langchain"]
 
 

@@ -23,11 +23,11 @@ from ._state import (
 )
 
 P = ParamSpec("P")
-R = TypeVar("R")
+ReturnT = TypeVar("ReturnT")
 
 
 @overload
-def agent(func: Callable[P, R], /) -> Callable[P, R]: ...
+def agent(func: Callable[P, ReturnT]) -> Callable[P, ReturnT]: ...
 
 
 @overload
@@ -36,11 +36,11 @@ def agent(
     name: str | None = None,
     session_id: IdentityValue = None,
     user_id: IdentityValue = None,
-) -> Callable[[Callable[P, R]], Callable[P, R]]: ...
+) -> Callable[[Callable[P, ReturnT]], Callable[P, ReturnT]]: ...
 
 
 def agent(
-    func: Callable[P, R] | None = None,
+    func: Callable[P, ReturnT] | None = None,
     *,
     name: str | None = None,
     session_id: IdentityValue = None,
@@ -57,21 +57,21 @@ def agent(
 
 
 @overload
-def tool(func: Callable[P, R], /) -> Callable[P, R]: ...
+def tool(func: Callable[P, ReturnT]) -> Callable[P, ReturnT]: ...
 
 
 @overload
-def tool(*, name: str | None = None) -> Callable[[Callable[P, R]], Callable[P, R]]: ...
+def tool(*, name: str | None = None) -> Callable[[Callable[P, ReturnT]], Callable[P, ReturnT]]: ...
 
 
-def tool(func: Callable[P, R] | None = None, *, name: str | None = None) -> Any:
+def tool(func: Callable[P, ReturnT] | None = None, *, name: str | None = None) -> Any:
     """Decorate a tool function (`execute_tool` span)."""
     dec = _make_decorator("execute_tool", name=name)
     return dec(func) if func is not None else dec
 
 
 @overload
-def llm(func: Callable[P, R], /) -> Callable[P, R]: ...
+def llm(func: Callable[P, ReturnT]) -> Callable[P, ReturnT]: ...
 
 
 @overload
@@ -80,11 +80,11 @@ def llm(
     name: str | None = None,
     model: str | None = None,
     provider: str | None = None,
-) -> Callable[[Callable[P, R]], Callable[P, R]]: ...
+) -> Callable[[Callable[P, ReturnT]], Callable[P, ReturnT]]: ...
 
 
 def llm(
-    func: Callable[P, R] | None = None,
+    func: Callable[P, ReturnT] | None = None,
     *,
     name: str | None = None,
     model: str | None = None,
@@ -96,7 +96,7 @@ def llm(
 
 
 @overload
-def embedding(func: Callable[P, R], /) -> Callable[P, R]: ...
+def embedding(func: Callable[P, ReturnT]) -> Callable[P, ReturnT]: ...
 
 
 @overload
@@ -105,11 +105,11 @@ def embedding(
     name: str | None = None,
     model: str | None = None,
     provider: str | None = None,
-) -> Callable[[Callable[P, R]], Callable[P, R]]: ...
+) -> Callable[[Callable[P, ReturnT]], Callable[P, ReturnT]]: ...
 
 
 def embedding(
-    func: Callable[P, R] | None = None,
+    func: Callable[P, ReturnT] | None = None,
     *,
     name: str | None = None,
     model: str | None = None,
@@ -121,28 +121,28 @@ def embedding(
 
 
 @overload
-def chain(func: Callable[P, R], /) -> Callable[P, R]: ...
+def chain(func: Callable[P, ReturnT]) -> Callable[P, ReturnT]: ...
 
 
 @overload
-def chain(*, name: str | None = None) -> Callable[[Callable[P, R]], Callable[P, R]]: ...
+def chain(*, name: str | None = None) -> Callable[[Callable[P, ReturnT]], Callable[P, ReturnT]]: ...
 
 
-def chain(func: Callable[P, R] | None = None, *, name: str | None = None) -> Any:
+def chain(func: Callable[P, ReturnT] | None = None, *, name: str | None = None) -> Any:
     """Decorate a workflow/chain function (`invoke_workflow` span)."""
     dec = _make_decorator("invoke_workflow", name=name)
     return dec(func) if func is not None else dec
 
 
 @overload
-def task(func: Callable[P, R], /) -> Callable[P, R]: ...
+def task(func: Callable[P, ReturnT]) -> Callable[P, ReturnT]: ...
 
 
 @overload
-def task(*, name: str | None = None) -> Callable[[Callable[P, R]], Callable[P, R]]: ...
+def task(*, name: str | None = None) -> Callable[[Callable[P, ReturnT]], Callable[P, ReturnT]]: ...
 
 
-def task(func: Callable[P, R] | None = None, *, name: str | None = None) -> Any:
+def task(func: Callable[P, ReturnT] | None = None, *, name: str | None = None) -> Any:
     """Decorate a custom task step (`task` span)."""
     dec = _make_decorator("task", name=name)
     return dec(func) if func is not None else dec

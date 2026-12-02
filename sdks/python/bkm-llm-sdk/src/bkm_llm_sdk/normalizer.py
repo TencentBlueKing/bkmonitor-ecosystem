@@ -7,6 +7,7 @@
 # specific language governing permissions and limitations under the License.
 
 """Span attribute & payload normalizer aligning LoongSuite output to BlueKing OTel GenAI spec."""
+# pylint: disable=broad-except
 
 from __future__ import annotations
 

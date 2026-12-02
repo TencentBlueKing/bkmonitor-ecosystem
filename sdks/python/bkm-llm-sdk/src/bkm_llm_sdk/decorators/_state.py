@@ -7,6 +7,7 @@
 # specific language governing permissions and limitations under the License.
 
 """Runtime configuration, primitive helpers, and per-span annotation tracking."""
+# pylint: disable=broad-except
 
 from __future__ import annotations
 

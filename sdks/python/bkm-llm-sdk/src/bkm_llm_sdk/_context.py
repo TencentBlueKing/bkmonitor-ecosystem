@@ -7,6 +7,7 @@
 # specific language governing permissions and limitations under the License.
 
 """Sync/async trace_context manager for identity and business-attribute propagation."""
+# pylint: disable=broad-except
 
 from __future__ import annotations
 
