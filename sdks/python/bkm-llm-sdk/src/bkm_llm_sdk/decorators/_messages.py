@@ -336,8 +336,11 @@ class _StreamAccumulator:
             chunk = chunk.decode("utf-8", errors="replace")
         if isinstance(chunk, str):
             stripped = chunk.strip()
-            if stripped.startswith("data: "):
-                stripped = stripped[6:].strip()
+            if stripped.startswith("data:"):
+                payload = stripped[5:].strip()
+                if payload == "[DONE]":
+                    return
+                stripped = payload
             if stripped.startswith("{") and stripped.endswith("}"):
                 try:
                     chunk = json.loads(stripped)
@@ -384,7 +387,8 @@ class _StreamAccumulator:
             if tc_name and tc_name != slot["name"]:
                 slot["name"] += tc_name
             if tc_args is not None:
-                self._tool_arg_chars = self._append_bounded(slot["arguments"], self._tool_arg_chars, str(tc_args))
+                arg_piece = tc_args if isinstance(tc_args, str) else _safe_json(tc_args)
+                self._tool_arg_chars = self._append_bounded(slot["arguments"], self._tool_arg_chars, arg_piece)
 
     def finalize(self, error: BaseException | None = None) -> None:
         inv = self._invocation

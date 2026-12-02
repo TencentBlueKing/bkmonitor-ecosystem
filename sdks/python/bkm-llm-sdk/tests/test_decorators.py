@@ -203,17 +203,18 @@ def test_streaming_yield_openai_and_sse_chunks() -> None:
 
         @llm(model="gpt-4o-mini", provider="openai")
         async def async_sse_stream(messages: list[dict[str, str]]):
-            yield 'data: {"id":"cmpl-s2","model":"gpt-4o-mini","choices":[{"delta":{"reasoning_content":"Think."}}]}\n\n'
+            yield 'data:{"id":"cmpl-s2","model":"gpt-4o-mini","choices":[{"delta":{"reasoning_content":"Think."}}]}\n\n'
             yield (
                 'data: {"id":"cmpl-s2","model":"gpt-4o-mini","choices":[{"finish_reason":"stop",'
                 '"delta":{"content":"Hello!"}}],"usage":{"prompt_tokens":10,"completion_tokens":5}}\n\n'
             )
+            yield "data: [DONE]\n\n"
 
         assert len(list(sync_stream([{"role": "user", "content": "hi"}]))) == 2
 
         async def _run_async() -> None:
             got = [c async for c in async_sse_stream([{"role": "user", "content": "hi"}])]
-            assert len(got) == 2
+            assert len(got) == 3
 
         asyncio.run(_run_async())
     finally:

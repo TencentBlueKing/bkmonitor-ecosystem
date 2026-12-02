@@ -81,8 +81,8 @@ async def run_multi_turn(turns: list[str], user_id: str, session_id: str) -> Non
         tools=[FunctionTool(func=get_weather)],
     )
     session_service = InMemorySessionService()
-    await session_service.create_session(service_name=APP_NAME, user_id=user_id, session_id=session_id)
-    runner = Runner(service_name=APP_NAME, agent=agent, session_service=session_service)
+    await session_service.create_session(app_name=APP_NAME, user_id=user_id, session_id=session_id)
+    runner = Runner(app_name=APP_NAME, agent=agent, session_service=session_service)
 
     for idx, prompt in enumerate(turns, 1):
         user_message = types.Content(role="user", parts=[types.Part(text=prompt)])

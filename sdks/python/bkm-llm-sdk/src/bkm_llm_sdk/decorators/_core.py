@@ -393,13 +393,20 @@ def _make_decorator(
             final_val: Any = ("".join(chunks) if chunks and all(isinstance(c, str) for c in chunks) else chunks) if capture else None
             _finish_ok(handler, inv, span, None, final_val, backfill_model=backfill_model)
 
-        if inspect.isasyncgenfunction(func):
+        raw_func: Any = func
+        call_fn = (
+            getattr(type(func), "__call__", None)  # noqa: B004
+            if callable(func) and not inspect.isroutine(func) and not inspect.isclass(func)
+            else None
+        )
+
+        if inspect.isasyncgenfunction(raw_func) or (call_fn is not None and inspect.isasyncgenfunction(call_fn)):
 
             @functools.wraps(func)
             async def async_gen_wrapper(*args: P.args, **kwargs: P.kwargs) -> AsyncIterator[Any]:
                 started = _start_call(args, kwargs)
                 if started is None:
-                    async for item in func(*args, **kwargs):
+                    async for item in raw_func(*args, **kwargs):
                         yield item
                     return
                 handler, inv, span, ctx_with_span, tok, backfill = started
@@ -409,7 +416,7 @@ def _make_decorator(
                 try:
                     step_tok = context.attach(ctx_with_span)
                     try:
-                        it = func(*args, **kwargs)
+                        it = raw_func(*args, **kwargs)
                     finally:
                         _safe_detach(step_tok)
                     while True:
@@ -424,11 +431,14 @@ def _make_decorator(
                         yield chunk
                 except GeneratorExit:
                     if it is not None and callable(getattr(it, "aclose", None)):
+                        step_tok = context.attach(ctx_with_span)
                         try:
                             await it.aclose()
                         except BaseException as exc:
                             err = exc
                             raise
+                        finally:
+                            _safe_detach(step_tok)
                     raise
                 except BaseException as exc:
                     err = exc
@@ -438,13 +448,13 @@ def _make_decorator(
 
             return async_gen_wrapper  # type: ignore[return-value]
 
-        if inspect.isgeneratorfunction(func):
+        if inspect.isgeneratorfunction(raw_func) or (call_fn is not None and inspect.isgeneratorfunction(call_fn)):
 
             @functools.wraps(func)
             def sync_gen_wrapper(*args: P.args, **kwargs: P.kwargs) -> Iterator[Any]:
                 started = _start_call(args, kwargs)
                 if started is None:
-                    yield from func(*args, **kwargs)
+                    yield from raw_func(*args, **kwargs)
                     return
                 handler, inv, span, ctx_with_span, tok, backfill = started
                 capture, max_chars, acc = _prepare_gen(handler, inv, tok, backfill)
@@ -453,7 +463,7 @@ def _make_decorator(
                 try:
                     step_tok = context.attach(ctx_with_span)
                     try:
-                        it = func(*args, **kwargs)
+                        it = raw_func(*args, **kwargs)
                     finally:
                         _safe_detach(step_tok)
                     while True:
@@ -468,11 +478,14 @@ def _make_decorator(
                         yield chunk
                 except GeneratorExit:
                     if it is not None and callable(getattr(it, "close", None)):
+                        step_tok = context.attach(ctx_with_span)
                         try:
                             it.close()
                         except BaseException as exc:
                             err = exc
                             raise
+                        finally:
+                            _safe_detach(step_tok)
                     raise
                 except BaseException as exc:
                     err = exc
@@ -482,16 +495,16 @@ def _make_decorator(
 
             return sync_gen_wrapper  # type: ignore[return-value]
 
-        if inspect.iscoroutinefunction(func):
+        if inspect.iscoroutinefunction(raw_func) or (call_fn is not None and inspect.iscoroutinefunction(call_fn)):
 
             @functools.wraps(func)
             async def async_wrapper(*args: P.args, **kwargs: P.kwargs) -> Any:
                 started = _start_call(args, kwargs)
                 if started is None:
-                    return await func(*args, **kwargs)
+                    return await raw_func(*args, **kwargs)
                 handler, inv, span, _, tok, backfill = started
                 try:
-                    result = await func(*args, **kwargs)
+                    result = await raw_func(*args, **kwargs)
                 except BaseException as exc:
                     _finish_err(handler, inv, span, tok, exc)
                     raise
