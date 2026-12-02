@@ -38,8 +38,8 @@ pip install "bkm-llm-sdk[langchain]"
 import bkm_llm_sdk
 
 bkm_llm_sdk.init(
-    app_name="my-llm-agent",
-    api_endpoint="http://<bk-collector-host>:4318",
+    service_name="my-llm-agent",
+    endpoint="http://<bk-collector-host>:4318",
     api_key="<你的应用Token>",
 )
 

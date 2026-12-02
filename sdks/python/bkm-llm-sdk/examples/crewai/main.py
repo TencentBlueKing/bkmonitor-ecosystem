@@ -9,7 +9,7 @@ import random
 import bkm_llm_sdk
 
 bkm_llm_sdk.init(
-    app_name=os.getenv("OTEL_SERVICE_NAME", "bkmonitor-llm-sdk-crewai"),
+    service_name=os.getenv("OTEL_SERVICE_NAME", "bkmonitor-llm-sdk-crewai"),
 )
 
 from crewai import LLM, Agent, Crew, Task

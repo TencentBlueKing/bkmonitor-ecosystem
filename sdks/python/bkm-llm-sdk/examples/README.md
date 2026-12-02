@@ -25,10 +25,9 @@ cp examples/.env.example examples/.env.local
 
 | 环境变量 | 必填 | 说明 |
 | --- | --- | --- |
-| [a] `BKMONITOR_LLM_API_ENDPOINT`<br />[b] `OTEL_EXPORTER_OTLP_ENDPOINT` | 是 | 蓝鲸 APM 上报地址（例如 `http://<bk-collector-host>:4318`） |
-| [a] `BKMONITOR_LLM_API_KEY`<br />[b] `OTEL_EXPORTER_OTLP_HEADERS` | 是 | 应用 Token（或完整头 `x-bk-token=<应用Token>`） |
-| [a] `BKMONITOR_LLM_APP_NAME`<br />[b] `OTEL_SERVICE_NAME` | 否 | 蓝鲸 APM 服务名（各示例默认为 `bkmonitor-llm-sdk-<框架>`） |
-| `OTEL_EXPORTER_OTLP_PROTOCOL` | 否 | 上报协议，默认 `http/protobuf`（端口 `:4317` 自动走 `grpc`） |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | 是 | 蓝鲸 APM 上报地址（例如 `http://<bk-collector-host>:4318`） |
+| `OTEL_EXPORTER_OTLP_HEADERS` | 是 | 上报认证头（`x-bk-token=<应用Token>`） |
+| `OTEL_SERVICE_NAME` | 否 | 蓝鲸 APM 服务名（各示例默认为 `bkmonitor-llm-sdk-<框架>`） |
 | `OPENAI_API_KEY` | 是 | 模型服务 API Key |
 | [a] `OPENAI_BASE_URL`<br />[b] `LLM_MODEL` | 否 | 自定义 OpenAI 兼容网关地址与模型名 |
 

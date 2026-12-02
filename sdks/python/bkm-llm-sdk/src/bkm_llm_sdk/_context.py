@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Mapping
-from contextvars import ContextVar
 from typing import Any, Literal
 
 from opentelemetry import baggage
@@ -18,10 +17,6 @@ from .decorators._state import (
 )
 
 logger = logging.getLogger("bkm_llm_sdk.sdk")
-
-_TRACE_CONTEXT_TOKENS: ContextVar[dict[int, tuple[object | None, ...]] | None] = (
-    ContextVar("_TRACE_CONTEXT_TOKENS", default=None)
-)
 
 
 class _TraceContext:
@@ -38,10 +33,8 @@ class _TraceContext:
         self._conversation_id = _clean_identity_str(session_id)
         self._user_id = _clean_identity_str(user_id)
         self._attributes = _sanitize_context_attributes(attributes)
-        try:
-            self._as_baggage = bool(as_baggage)
-        except Exception:
-            self._as_baggage = True
+        self._as_baggage = bool(as_baggage)
+        self._tokens: list[object | None] = []
 
     def __enter__(self) -> _TraceContext:
         token: object | None = None
@@ -53,43 +46,23 @@ class _TraceContext:
 
         if local_attrs:
             try:
-                ctx = otel_context.get_current()
-                ctx = _merge_context_attributes(ctx, local_attrs)
+                ctx = _merge_context_attributes(otel_context.get_current(), local_attrs)
                 if self._as_baggage:
-                    baggage_conv_id = local_attrs.get("gen_ai.conversation.id")
-                    if isinstance(baggage_conv_id, str) and baggage_conv_id:
-                        ctx = baggage.set_baggage(
-                            "gen_ai.conversation.id", baggage_conv_id, context=ctx
-                        )
-                        ctx = baggage.set_baggage(
-                            "gen_ai.session.id", baggage_conv_id, context=ctx
-                        )
-                    baggage_user_id = local_attrs.get("user.id")
-                    if isinstance(baggage_user_id, str) and baggage_user_id:
-                        ctx = baggage.set_baggage("user.id", baggage_user_id, context=ctx)
+                    conv_id = local_attrs.get("gen_ai.conversation.id")
+                    if isinstance(conv_id, str) and conv_id:
+                        ctx = baggage.set_baggage("gen_ai.conversation.id", conv_id, context=ctx)
+                        ctx = baggage.set_baggage("gen_ai.session.id", conv_id, context=ctx)
+                    uid = local_attrs.get("user.id")
+                    if isinstance(uid, str) and uid:
+                        ctx = baggage.set_baggage("user.id", uid, context=ctx)
                 token = otel_context.attach(ctx)
             except Exception as exc:
                 logger.debug("Failed to attach trace_context attributes: %s", exc)
-                token = None
-        stacks = _TRACE_CONTEXT_TOKENS.get()
-        key = id(self)
-        next_stacks = dict(stacks) if stacks else {}
-        next_stacks[key] = (*next_stacks.get(key, ()), token)
-        _TRACE_CONTEXT_TOKENS.set(next_stacks)
+        self._tokens.append(token)
         return self
 
     def __exit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> Literal[False]:
-        stacks = _TRACE_CONTEXT_TOKENS.get()
-        key = id(self)
-        stack = stacks.get(key, ()) if stacks else ()
-        token = stack[-1] if stack else None
-        if stacks and key in stacks:
-            next_stacks = dict(stacks)
-            if len(stack) > 1:
-                next_stacks[key] = stack[:-1]
-            else:
-                next_stacks.pop(key, None)
-            _TRACE_CONTEXT_TOKENS.set(next_stacks or None)
+        token = self._tokens.pop() if self._tokens else None
         if token is not None:
             try:
                 otel_context.detach(token)  # type: ignore[arg-type]
@@ -100,9 +73,7 @@ class _TraceContext:
     async def __aenter__(self) -> _TraceContext:
         return self.__enter__()
 
-    async def __aexit__(
-        self, exc_type: Any, exc_val: Any, exc_tb: Any
-    ) -> Literal[False]:
+    async def __aexit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> Literal[False]:
         return self.__exit__(exc_type, exc_val, exc_tb)
 
 

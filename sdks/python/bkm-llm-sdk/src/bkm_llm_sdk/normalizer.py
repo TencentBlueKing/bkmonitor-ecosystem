@@ -12,8 +12,6 @@ from typing import Any
 from opentelemetry.sdk.trace import ReadableSpan
 from opentelemetry.sdk.trace.export import SpanExporter, SpanExportResult
 
-from .decorators._state import _mark_export_enter, _mark_export_exit
-
 logger = logging.getLogger(__name__)
 
 _TARGET_NORMALIZE_KEYS = frozenset(
@@ -268,11 +266,7 @@ class BkGenAiSpanExporter(SpanExporter):
             except Exception as exc:
                 logger.debug("Span attribute normalization failed; forwarding original span: %s", exc)
                 out_spans.append(span)
-        _mark_export_enter()
-        try:
-            return self._inner.export(out_spans)
-        finally:
-            _mark_export_exit()
+        return self._inner.export(out_spans)
 
     def shutdown(self) -> None:
         self._inner.shutdown()

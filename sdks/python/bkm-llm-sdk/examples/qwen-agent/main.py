@@ -9,7 +9,7 @@ import random
 import bkm_llm_sdk
 
 bkm_llm_sdk.init(
-    app_name=os.getenv("OTEL_SERVICE_NAME", "bkmonitor-llm-sdk-qwen-agent"),
+    service_name=os.getenv("OTEL_SERVICE_NAME", "bkmonitor-llm-sdk-qwen-agent"),
 )
 
 from qwen_agent.agents import Assistant

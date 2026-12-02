@@ -5,7 +5,6 @@ from __future__ import annotations
 import io
 import json
 import logging
-import sys
 import threading
 import timeit
 from collections.abc import AsyncIterator, Iterator, Mapping, Sequence
@@ -24,11 +23,7 @@ from opentelemetry.util.genai.types import (
 
 from ._messages import _extract_stream_chunk
 from ._state import (
-    _DEFERRED_FINALIZE_QUEUE,
-    _MAX_DEFERRED_FINALIZERS,
     _consume_annotated_fields,
-    _drain_deferred_finalizers,
-    _ensure_deferred_atexit_registered,
     _extract_attr,
     _safe_str,
 )
@@ -193,18 +188,6 @@ class _StreamAccumulator:
             logger.debug("Failed to finalize streaming LLMInvocation: %s", err)
 
 
-def _enqueue_abandoned_acc(acc: _StreamAccumulator | None) -> None:
-    try:
-        if sys.is_finalizing():
-            return
-        if acc is not None and not acc._ended:
-            _ensure_deferred_atexit_registered()
-            if len(_DEFERRED_FINALIZE_QUEUE) < _MAX_DEFERRED_FINALIZERS:
-                _DEFERRED_FINALIZE_QUEUE.append(acc)
-    except Exception:
-        pass
-
-
 class _BaseLLMStreamProxy:
     def __init__(self, stream: Any, acc: _StreamAccumulator) -> None:
         self._sync_stream = stream
@@ -217,10 +200,6 @@ class _BaseLLMStreamProxy:
 
     def _finalize_and_drain(self, exc: BaseException | None = None) -> None:
         self._acc.finalize(None if isinstance(exc, GeneratorExit) else exc)
-        _drain_deferred_finalizers()
-
-    def __del__(self) -> None:
-        _enqueue_abandoned_acc(getattr(self, "_acc", None))
 
     def __getattr__(self, item: str) -> Any:
         return getattr(self._active_stream, item)

@@ -7,64 +7,35 @@ import logging
 import os
 import threading
 import weakref
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from importlib.metadata import entry_points
 from typing import Any
 
 from opentelemetry import trace
 from opentelemetry.processor.baggage import BaggageSpanProcessor
 from opentelemetry.sdk._logs import LogRecordProcessor
-from opentelemetry.sdk._logs.export import BatchLogRecordProcessor, LogRecordExporter
+from opentelemetry.sdk._logs.export import BatchLogRecordProcessor
 from opentelemetry.sdk.metrics.export import PeriodicExportingMetricReader
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import SpanLimits, SpanProcessor, TracerProvider
-from opentelemetry.sdk.trace.export import (
-    BatchSpanProcessor,
-    SimpleSpanProcessor,
-    SpanExporter,
-)
+from opentelemetry.sdk.trace.export import BatchSpanProcessor, SpanExporter
 
 from . import decorators as _decorators
-from ._context import (
-    _TRACE_CONTEXT_TOKENS,  # noqa: F401
-    _TraceContext,  # noqa: F401
-    trace_context,
-)
+from ._context import trace_context
 from ._env import (
-    _DEFAULT_MAX_ATTRIBUTE_LENGTH,  # noqa: F401
-    _DEFAULT_METRIC_EXPORT_INTERVAL_MS,  # noqa: F401
-    _MAX_TIMEOUT_SEC,  # noqa: F401
+    _DEFAULT_MAX_ATTRIBUTE_LENGTH,
     _build_resource,
     _clean_str,
     _configure_default_env,
     _default_baggage_predicate,
-    _is_truthy,
-    _parse_attr_length_env,  # noqa: F401
-    _parse_positive_int,
-    _parse_positive_number,  # noqa: F401
-    _resolve_attr_length_limit,
-    _resolve_batch_processor_kwargs,
-    _resolve_headers,  # noqa: F401
-    _resolve_log_record_limits,  # noqa: F401
-    _safe_log_val,  # noqa: F401
-    _scrub_invalid_otel_env,  # noqa: F401
 )
 from ._exporters import (
-    _KNOWN_HTTP_SIGNAL_SUFFIXES,  # noqa: F401
-    _append_http_signal_path,  # noqa: F401
-    _append_http_traces_path,  # noqa: F401
     _build_otlp_exporter,
     _build_otlp_log_exporter,
     _build_otlp_metric_exporter,
-    _build_otlp_signal_exporter,  # noqa: F401
-    _infer_protocol_from_endpoint,  # noqa: F401
-    _resolve_grpc_endpoint_and_insecure,  # noqa: F401
-    _resolve_signal_endpoint_and_protocol,
 )
 from ._processors import (
-    _OTEL_INTERNAL_LOG_PREFIXES,  # noqa: F401
     _ContextAttributesSpanProcessor,
-    _OtelInternalLogFilter,  # noqa: F401
     _SwappableLogRecordProcessor,
     _SwappableSpanProcessor,
 )
@@ -114,14 +85,9 @@ _ATTACHED_LOGGING_HANDLERS: list[tuple[logging.Logger, logging.Handler]] = []
 _ATEXIT_REGISTERED = False
 
 
-def _activate_instrumentors(
-    instrumentors: Iterable[str] | None = None,
-    disabled_instrumentors: Iterable[str] | None = None,
-) -> list[str]:
+def _activate_instrumentors() -> list[str]:
     """Discover and activate installed OpenTelemetry/LoongSuite instrumentors safely."""
     return _activate_instrumentors_impl(
-        instrumentors=instrumentors,
-        disabled_instrumentors=disabled_instrumentors,
         entry_points_fn=entry_points,
         has_native_google_adk_fn=_has_native_google_adk_otel,
     )
@@ -132,15 +98,10 @@ def _setup_tracing(
     existing_provider: Any,
     is_proxy: bool,
     resource_factory: Callable[[], Resource],
-    exporter: SpanExporter | None,
-    resolved_endpoint: str | None,
-    is_traces_endpoint: bool,
-    resolved_api_key: str | None,
-    explicit_api_key: bool,
-    resolved_protocol: str,
+    explicit_endpoint: str | None,
+    api_key: str | None,
     headers: Mapping[str, str] | str | None,
-    resolved_max_attr_len: int,
-    disable_batch: bool,
+    max_content_length: int | None,
 ) -> bool:
     """Attach span processors to host TracerProvider or install an owned TracerProvider."""
     global \
@@ -156,30 +117,16 @@ def _setup_tracing(
     baggage_attached = False
     span_attached = False
     try:
-        if exporter is None:
-            owned_trace_exporter = _build_otlp_exporter(
-                endpoint=resolved_endpoint,
-                api_key=resolved_api_key,
-                protocol=resolved_protocol,
-                headers=headers,
-                explicit_api_key=explicit_api_key,
-                is_traces_endpoint=is_traces_endpoint,
-            )
-            inner_exporter: SpanExporter = owned_trace_exporter
-        else:
-            inner_exporter = exporter
-        wrapped_exporter = BkGenAiSpanExporter(inner_exporter)
+        owned_trace_exporter = _build_otlp_exporter(
+            endpoint=explicit_endpoint,
+            api_key=api_key,
+            headers=headers,
+        )
+        wrapped_exporter = BkGenAiSpanExporter(owned_trace_exporter)
 
         baggage_processor = BaggageSpanProcessor(_default_baggage_predicate)
         context_attr_processor = _ContextAttributesSpanProcessor()
-        if disable_batch:
-            span_processor = SimpleSpanProcessor(wrapped_exporter)
-        else:
-            bsp_kwargs = _resolve_batch_processor_kwargs(
-                env_prefix="OTEL_BSP",
-                default_schedule_delay_ms=5000,
-            )
-            span_processor = BatchSpanProcessor(wrapped_exporter, **bsp_kwargs)
+        span_processor = BatchSpanProcessor(wrapped_exporter)
 
         if not is_proxy:
             try:
@@ -196,26 +143,29 @@ def _setup_tracing(
             proxy.swap((baggage_processor, context_attr_processor, span_processor))
             _DEFAULT_TRACER_PROVIDER = existing_provider
             _PROVIDER_OWNED = False
-            _ATTACHED_PROCESSORS = [
-                baggage_processor,
-                context_attr_processor,
-                span_processor,
-            ]
+            _ATTACHED_PROCESSORS = [baggage_processor, context_attr_processor, span_processor]
             _ACTIVE_HOST_PROXY = proxy
             logger.info(
                 "Detected existing OpenTelemetry TracerProvider; attached bkm-llm-sdk "
-                "span processors to it (host resource and span_limits remain active; "
-                "do not duplicate-configure if the host already exports to the same BlueKing APM endpoint)."
+                "span processors to it (host resource and span_limits remain active)."
             )
             return True
 
-        provider = TracerProvider(
-            resource=resource_factory(),
-            span_limits=SpanLimits(
-                max_attribute_length=resolved_max_attr_len,
-                max_span_attribute_length=resolved_max_attr_len,
-            ),
-        )
+        span_limits: SpanLimits | None = None
+        if max_content_length is not None and max_content_length > 0:
+            span_limits = SpanLimits(
+                max_attribute_length=max_content_length,
+                max_span_attribute_length=max_content_length,
+            )
+        elif not _clean_str(os.environ.get("OTEL_SPAN_ATTRIBUTE_VALUE_LENGTH_LIMIT")) and not _clean_str(
+            os.environ.get("OTEL_ATTRIBUTE_VALUE_LENGTH_LIMIT")
+        ):
+            span_limits = SpanLimits(
+                max_attribute_length=_DEFAULT_MAX_ATTRIBUTE_LENGTH,
+                max_span_attribute_length=_DEFAULT_MAX_ATTRIBUTE_LENGTH,
+            )
+
+        provider = TracerProvider(resource=resource_factory(), span_limits=span_limits)
         provider.add_span_processor(baggage_processor)
         baggage_attached = True
         provider.add_span_processor(context_attr_processor)
@@ -223,19 +173,12 @@ def _setup_tracing(
         span_attached = True
         trace.set_tracer_provider(provider)
         if trace.get_tracer_provider() is not provider:
-            logger.warning(
-                "Global OpenTelemetry TracerProvider changed concurrently during init(); "
-                "aborting owned TracerProvider setup."
-            )
+            logger.warning("Global OpenTelemetry TracerProvider changed concurrently during init(); aborting.")
             provider.shutdown()
             return False
         _DEFAULT_TRACER_PROVIDER = provider
         _PROVIDER_OWNED = True
-        _ATTACHED_PROCESSORS = [
-            baggage_processor,
-            context_attr_processor,
-            span_processor,
-        ]
+        _ATTACHED_PROCESSORS = [baggage_processor, context_attr_processor, span_processor]
         _ACTIVE_HOST_PROXY = None
         return True
     except Exception:
@@ -267,64 +210,17 @@ def _setup_tracing(
         raise
 
 
-def _resolve_feature_flags(
-    *,
-    enable_logs: bool | None,
-    log_exporter: LogRecordExporter | None,
-    enable_metrics: bool | None,
-    metric_exporter: Any,
-    exporter: SpanExporter | None,
-) -> tuple[bool, bool]:
-    if enable_logs is not None:
-        resolved_enable_logs = enable_logs
-    elif log_exporter is not None:
-        resolved_enable_logs = True
-    elif _clean_str(os.environ.get("BKMONITOR_LLM_LOGS_ENABLED")) is not None:
-        resolved_enable_logs = _is_truthy(
-            os.environ.get("BKMONITOR_LLM_LOGS_ENABLED"), default=False
-        )
-    else:
-        resolved_enable_logs = False
-
-    if enable_metrics is not None:
-        resolved_enable_metrics = enable_metrics
-    elif metric_exporter is not None:
-        resolved_enable_metrics = True
-    elif _clean_str(os.environ.get("BKMONITOR_LLM_METRICS_ENABLED")) is not None:
-        resolved_enable_metrics = _is_truthy(
-            os.environ.get("BKMONITOR_LLM_METRICS_ENABLED"), default=True
-        )
-    elif (_clean_str(os.environ.get("OTEL_METRICS_EXPORTER")) or "").lower() == "none":
-        resolved_enable_metrics = False
-    elif exporter is not None:
-        resolved_enable_metrics = False
-    else:
-        resolved_enable_metrics = True
-
-    return resolved_enable_logs, resolved_enable_metrics
-
-
 def init(
-    app_name: str | None = None,
-    api_endpoint: str | None = None,
+    service_name: str | None = None,
+    endpoint: str | None = None,
     api_key: str | None = None,
     *,
     enabled: bool = True,
     headers: Mapping[str, str] | str | None = None,
-    protocol: str | None = None,
-    disable_batch: bool = False,
-    max_span_attribute_length: int | None = None,
     capture_content: bool | None = None,
-    instrumentors: Iterable[str] | None = None,
-    disabled_instrumentors: Iterable[str] | None = None,
-    exporter: SpanExporter | None = None,
-    enable_metrics: bool | None = None,
-    metric_exporter: Any = None,
-    enable_logs: bool | None = None,
-    log_exporter: LogRecordExporter | None = None,
-    attach_logging_handler: bool = True,
-    log_level: int = logging.INFO,
-    logger_name: str | None = None,
+    max_content_length: int | None = None,
+    enable_metrics: bool = True,
+    enable_logs: bool = False,
 ) -> list[str]:
     """Initialize BlueKing Monitor OTel providers (Traces, Metrics, optional Logs) and auto-instrument GenAI frameworks."""
     global \
@@ -336,29 +232,8 @@ def init(
         _ATTACHED_LOG_PROCESSORS, \
         _ACTIVE_HOST_LOG_PROXY
 
-    validated_instrumentors = (
-        (
-            [instrumentors]
-            if isinstance(instrumentors, str)
-            else [name for name in instrumentors]
-        )
-        if instrumentors is not None
-        else None
-    )
-    validated_disabled = (
-        (
-            [disabled_instrumentors]
-            if isinstance(disabled_instrumentors, str)
-            else [name for name in disabled_instrumentors]
-        )
-        if disabled_instrumentors is not None
-        else None
-    )
-
     with _INIT_LOCK:
-        if not enabled or not _is_truthy(
-            os.environ.get("BKMONITOR_LLM_TRACING_ENABLED"), default=True
-        ):
+        if not enabled:
             logger.info("bkm-llm-sdk tracing is disabled.")
             return []
 
@@ -374,96 +249,43 @@ def init(
         if already_shutdown:
             logger.warning(
                 "Global OpenTelemetry TracerProvider was already shut down and cannot be "
-                "re-initialized in the same process; use bkm_llm_sdk.force_flush() "
-                "instead of shutdown() if you only need to flush spans."
+                "re-initialized in the same process; use bkm_llm_sdk.force_flush() instead."
             )
             return []
 
         is_proxy = isinstance(existing_provider, trace.ProxyTracerProvider)
-        if not is_proxy and not callable(
-            getattr(existing_provider, "add_span_processor", None)
-        ):
+        if not is_proxy and not callable(getattr(existing_provider, "add_span_processor", None)):
             logger.warning(
-                "Detected existing non-SDK TracerProvider (%s) that does not support "
-                "add_span_processor(); skipping bkm-llm-sdk TracerProvider setup.",
+                "Detected existing non-SDK TracerProvider (%s) without add_span_processor(); skipping setup.",
                 type(existing_provider).__name__,
             )
             return []
 
-        resolved_enable_logs, resolved_enable_metrics = _resolve_feature_flags(
-            enable_logs=enable_logs,
-            log_exporter=log_exporter,
-            enable_metrics=enable_metrics,
-            metric_exporter=metric_exporter,
-            exporter=exporter,
+        resolved_enable_metrics = (
+            enable_metrics
+            and (_clean_str(os.environ.get("OTEL_METRICS_EXPORTER")) or "").lower() != "none"
         )
+        _configure_default_env(capture_content=capture_content, enable_logs=enable_logs)
 
-        raw_bk_capture = _clean_str(os.environ.get("BKMONITOR_LLM_TRACE_CONTENT"))
-        resolved_capture = (
-            capture_content
-            if capture_content is not None
-            else _is_truthy(raw_bk_capture, default=True)
-        )
-        _configure_default_env(
-            capture_content=resolved_capture,
-            explicit_capture=(
-                capture_content is not None or raw_bk_capture is not None
-            ),
-            enable_logs=resolved_enable_logs,
-        )
-
-        explicit_app_name = (
-            _clean_str(app_name)
-            or _clean_str(os.environ.get("BKMONITOR_LLM_APP_NAME"))
-            or _clean_str(os.environ.get("OTEL_SERVICE_NAME"))
-        )
+        explicit_service_name = _clean_str(service_name)
+        explicit_endpoint = _clean_str(endpoint)
+        explicit_key = _clean_str(api_key)
         cached_resource: Resource | None = None
 
         def _get_shared_resource() -> Resource:
             nonlocal cached_resource
             if cached_resource is None:
-                cached_resource = _build_resource(explicit_app_name)
+                cached_resource = _build_resource(explicit_service_name)
             return cached_resource
-
-        raw_explicit_ep = _clean_str(api_endpoint) or _clean_str(
-            os.environ.get("BKMONITOR_LLM_API_ENDPOINT")
-        )
-        raw_traces_ep = _clean_str(os.environ.get("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"))
-        raw_general_ep = _clean_str(os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT"))
-        resolved_endpoint, is_traces_endpoint, resolved_protocol = (
-            _resolve_signal_endpoint_and_protocol(
-                raw_explicit_ep=raw_explicit_ep,
-                raw_signal_ep=raw_traces_ep,
-                raw_general_ep=raw_general_ep,
-                explicit_protocol=protocol,
-                signal="TRACES",
-            )
-        )
-
-        explicit_key = _clean_str(api_key)
-        resolved_api_key = (
-            explicit_key
-            or _clean_str(os.environ.get("BKMONITOR_LLM_API_KEY"))
-            or _clean_str(os.environ.get("BK_OTLP_TOKEN"))
-        )
-        explicit_max_attr_len = _parse_positive_int(
-            max_span_attribute_length, name="max_span_attribute_length"
-        )
-        resolved_max_attr_len = _resolve_attr_length_limit(explicit_max_attr_len)
 
         if not _setup_tracing(
             existing_provider=existing_provider,
             is_proxy=is_proxy,
             resource_factory=_get_shared_resource,
-            exporter=exporter,
-            resolved_endpoint=resolved_endpoint,
-            is_traces_endpoint=is_traces_endpoint,
-            resolved_api_key=resolved_api_key,
-            explicit_api_key=(explicit_key is not None),
-            resolved_protocol=resolved_protocol,
+            explicit_endpoint=explicit_endpoint,
+            api_key=explicit_key,
             headers=headers,
-            resolved_max_attr_len=resolved_max_attr_len,
-            disable_batch=disable_batch,
+            max_content_length=max_content_length,
         ):
             return []
 
@@ -471,13 +293,9 @@ def init(
             try:
                 mp = _setup_metrics_provider(
                     resource_factory=_get_shared_resource,
-                    raw_explicit_ep=raw_explicit_ep,
-                    raw_general_ep=raw_general_ep,
-                    protocol=protocol,
-                    resolved_api_key=resolved_api_key,
-                    explicit_api_key=(explicit_key is not None),
+                    explicit_endpoint=explicit_endpoint,
+                    api_key=explicit_key,
                     headers=headers,
-                    metric_exporter=metric_exporter,
                     shutdown_meter_providers=_SHUTDOWN_METER_PROVIDERS,
                     build_metric_exporter=_build_otlp_metric_exporter,
                     metric_reader_cls=PeriodicExportingMetricReader,
@@ -486,25 +304,15 @@ def init(
                     _DEFAULT_METER_PROVIDER = mp
                     _METER_PROVIDER_OWNED = True
             except Exception as exc:
-                logger.warning(
-                    "Failed to initialize OTel MeterProvider (failing open): %s", exc
-                )
+                logger.warning("Failed to initialize OTel MeterProvider (failing open): %s", exc)
 
-        if resolved_enable_logs:
+        if enable_logs:
             try:
                 log_res = _setup_logs_provider(
                     resource_factory=_get_shared_resource,
-                    raw_explicit_ep=raw_explicit_ep,
-                    raw_general_ep=raw_general_ep,
-                    protocol=protocol,
-                    resolved_api_key=resolved_api_key,
-                    explicit_api_key=(explicit_key is not None),
+                    explicit_endpoint=explicit_endpoint,
+                    api_key=explicit_key,
                     headers=headers,
-                    disable_batch=disable_batch,
-                    log_exporter=log_exporter,
-                    attach_logging_handler=attach_logging_handler,
-                    log_level=log_level,
-                    logger_name=logger_name,
                     shutdown_logger_providers=_SHUTDOWN_LOGGER_PROVIDERS,
                     host_log_proxies=_HOST_LOG_PROXIES,
                     build_log_exporter=_build_otlp_log_exporter,
@@ -518,13 +326,13 @@ def init(
                     _ATTACHED_LOG_PROCESSORS = log_res.processors
                     _ACTIVE_HOST_LOG_PROXY = log_res.active_host_proxy
             except Exception as exc:
-                logger.warning(
-                    "Failed to initialize OTel LoggerProvider (failing open): %s", exc
-                )
+                logger.warning("Failed to initialize OTel LoggerProvider (failing open): %s", exc)
 
         _decorators._set_runtime_config(
             capture_content=capture_content,
-            max_capture_chars=explicit_max_attr_len,
+            max_capture_chars=(
+                max_content_length if (max_content_length is not None and max_content_length > 0) else None
+            ),
         )
 
         if _ATEXIT_REGISTERED:
@@ -535,10 +343,7 @@ def init(
         atexit.register(shutdown)
         _ATEXIT_REGISTERED = True
 
-    return _activate_instrumentors(
-        instrumentors=validated_instrumentors,
-        disabled_instrumentors=validated_disabled,
-    )
+    return _activate_instrumentors()
 
 
 def _flush_signal(
@@ -595,7 +400,6 @@ def _shutdown_signal(
 
 def force_flush(timeout_millis: int = 30000) -> bool:
     """Flush buffered spans, metrics, and logs without shutting down providers."""
-    _decorators._drain_deferred_finalizers()
     with _INIT_LOCK:
         provider = _DEFAULT_TRACER_PROVIDER
         owned = _PROVIDER_OWNED
@@ -651,7 +455,6 @@ def shutdown() -> None:
         _LOGGER_PROVIDER_OWNED, \
         _ATTACHED_LOG_PROCESSORS, \
         _ACTIVE_HOST_LOG_PROXY
-    _decorators._drain_deferred_finalizers()
     old_procs: tuple[SpanProcessor, ...] = ()
     old_log_procs: tuple[LogRecordProcessor, ...] = ()
     with _INIT_LOCK:

@@ -12,7 +12,7 @@ import bkm_llm_sdk
 from bkm_llm_sdk import agent, annotate, llm, task, tool
 
 bkm_llm_sdk.init(
-    app_name=os.getenv("OTEL_SERVICE_NAME", "bkmonitor-llm-sdk-decorators"),
+    service_name=os.getenv("OTEL_SERVICE_NAME", "bkmonitor-llm-sdk-decorators"),
 )
 
 SYSTEM_PROMPT = "你是专业气象顾问，必须先调用 get_weather 工具获取城市实时天气，再给出简明穿衣建议。"

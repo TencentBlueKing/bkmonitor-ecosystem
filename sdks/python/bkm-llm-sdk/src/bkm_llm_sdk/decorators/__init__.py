@@ -8,7 +8,6 @@ from typing import Any, ParamSpec, TypeVar, overload
 from ._core import _make_decorator, annotate
 from ._state import (
     IdentityValue,
-    _drain_deferred_finalizers,  # noqa: F401
     _max_stream_capture_chars,  # noqa: F401
     _reset_runtime_config,  # noqa: F401
     _set_runtime_config,  # noqa: F401

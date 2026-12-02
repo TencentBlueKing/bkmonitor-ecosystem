@@ -10,7 +10,7 @@ import random
 import bkm_llm_sdk
 
 bkm_llm_sdk.init(
-    app_name=os.getenv("OTEL_SERVICE_NAME", "bkmonitor-llm-sdk-agentscope"),
+    service_name=os.getenv("OTEL_SERVICE_NAME", "bkmonitor-llm-sdk-agentscope"),
 )
 
 from agentscope.agent import Agent

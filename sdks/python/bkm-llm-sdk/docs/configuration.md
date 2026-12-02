@@ -1,6 +1,6 @@
 # 扩展配置
 
-`bkm_llm_sdk.init()` 常规接入只需传入 `app_name`、`api_endpoint` 和 `api_key`，其余能力通过以下常用关键字参数按需调整。
+`bkm_llm_sdk.init()` 常规接入只需传入 `service_name`、`endpoint` 和 `api_key`（也可通过标准 `OTEL_*` 环境变量配置），其余能力通过以下可选关键字参数按需调整。
 
 ## 0x01 `init()` 常用可选参数
 
@@ -8,12 +8,10 @@
 | --- | --- | --- |
 | `enabled` | `True` | 设为 `False` 时关闭采集并跳过初始化 |
 | `capture_content` | `True` | 设为 `False` 时开启脱敏，不上报消息输入与输出正文 |
-| `max_span_attribute_length` | `65536` | 单条属性与流式捕获字符截断上限 |
+| `max_content_length` | `65536` | 单条属性与流式捕获字符截断上限 |
 | `headers` | `None` | 自定义上报请求头，支持字典或 `k=v,k2=v2` 字符串 |
 | `enable_metrics` | `True` | 是否上报 OTLP Metrics 指标 |
 | `enable_logs` | `False` | 设为 `True` 时启用 OTLP Logs 并桥接 Python `logging` |
-| `instrumentors` | `None` | 显式指定要激活的插件列表，不传时自动发现已安装插件 |
-| `disabled_instrumentors` | `None` | 显式禁用的插件列表 |
 
 ## 0x02 会话与用户透传
 
