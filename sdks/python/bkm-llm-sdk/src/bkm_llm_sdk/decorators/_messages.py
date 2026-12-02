@@ -39,6 +39,19 @@ def _as_list(value: Any) -> list[Any]:
     return list(value) if isinstance(value, Sequence) else []
 
 
+def _extract_single_part(item: Any) -> MessagePart | None:
+    if isinstance(item, str):
+        return Text(content=item) if item else None
+    part_type = _enum_or_str(_get_field(item, "type"))
+    if part_type in {"text", "input_text", "output_text"}:
+        txt = _get_field(item, "text") or _get_field(item, "content")
+        return Text(content=txt) if isinstance(txt, str) and txt else None
+    if part_type in {"reasoning", "thinking"}:
+        txt = _get_field(item, "content") or _get_field(item, "thinking") or _get_field(item, "text")
+        return Reasoning(content=txt) if isinstance(txt, str) and txt else None
+    return Text(content=_safe_json(item))
+
+
 def _extract_content_parts(content: Any) -> list[MessagePart]:
     """Convert string, OpenAI content-part list, or arbitrary value into LoongSuite MessageParts."""
     if content is None:
@@ -46,24 +59,7 @@ def _extract_content_parts(content: Any) -> list[MessagePart]:
     if isinstance(content, str):
         return [Text(content=content)] if content else []
     if isinstance(content, Sequence) and not isinstance(content, (bytes, bytearray)):
-        parts: list[MessagePart] = []
-        for item in content:
-            if isinstance(item, str):
-                if item:
-                    parts.append(Text(content=item))
-                continue
-            part_type = _enum_or_str(_get_field(item, "type"))
-            if part_type in {"text", "input_text", "output_text"}:
-                txt = _get_field(item, "text") or _get_field(item, "content")
-                if isinstance(txt, str) and txt:
-                    parts.append(Text(content=txt))
-            elif part_type in {"reasoning", "thinking"}:
-                txt = _get_field(item, "content") or _get_field(item, "thinking") or _get_field(item, "text")
-                if isinstance(txt, str) and txt:
-                    parts.append(Reasoning(content=txt))
-            else:
-                parts.append(Text(content=_safe_json(item)))
-        return parts
+        return [p for item in content if (p := _extract_single_part(item)) is not None]
     return [Text(content=_safe_json(content))]
 
 
@@ -202,6 +198,60 @@ def _populate_llm_input(invocation: LLMInvocation, bound_args: dict[str, Any], *
     invocation.system_instruction = sys_parts
 
 
+def _first_int(obj: Any, *keys: str) -> int | None:
+    for key in keys:
+        val = _safe_int(_get_field(obj, key))
+        if val is not None:
+            return val
+    return None
+
+
+def _apply_llm_usage(invocation: LLMInvocation, usage: Any) -> None:
+    if usage is None:
+        return
+    if (in_tok := _first_int(usage, "prompt_tokens", "input_tokens")) is not None:
+        invocation.input_tokens = in_tok
+    if (out_tok := _first_int(usage, "completion_tokens", "output_tokens")) is not None:
+        invocation.output_tokens = out_tok
+    p_details = _get_field(usage, "prompt_tokens_details") or _get_field(usage, "input_tokens_details")
+    if (cache_read := _safe_int(_get_field(p_details, "cached_tokens"))) is not None:
+        invocation.usage_cache_read_input_tokens = cache_read
+    if (cache_create := _safe_int(_get_field(p_details, "cache_creation_tokens"))) is not None:
+        invocation.usage_cache_creation_input_tokens = cache_create
+    c_details = _get_field(usage, "completion_tokens_details")
+    if (reasoning_tok := _safe_int(_get_field(c_details, "reasoning_tokens"))) is not None:
+        invocation.attributes["gen_ai.usage.reasoning.output_tokens"] = reasoning_tok
+
+
+def _choice_to_output_message(choice: Any, finish_reason: str) -> OutputMessage | None:
+    msg = _get_field(choice, "message") or _get_field(choice, "delta")
+    if msg is None:
+        return None
+    role = (_enum_or_str(_get_field(msg, "role")) or "assistant").lower()
+    parts: list[MessagePart] = []
+    reasoning = _get_field(msg, "reasoning_content")
+    if isinstance(reasoning, str) and reasoning:
+        parts.append(Reasoning(content=reasoning))
+    parts.extend(_extract_content_parts(_get_field(msg, "content")))
+    parts.extend(_parse_tool_calls(_get_field(msg, "tool_calls")))
+    return OutputMessage(role=role, parts=parts, finish_reason=finish_reason) if (parts or finish_reason) else None
+
+
+def _apply_llm_choices(invocation: LLMInvocation, choices: list[Any], *, capture_content: bool) -> None:
+    finish_reasons: list[str] = []
+    output_msgs: list[OutputMessage] = []
+    for choice in choices:
+        fr = _enum_or_str(_get_field(choice, "finish_reason")) or ""
+        if fr:
+            finish_reasons.append(fr)
+        if capture_content and (out_msg := _choice_to_output_message(choice, fr)) is not None:
+            output_msgs.append(out_msg)
+    if finish_reasons:
+        invocation.finish_reasons = finish_reasons
+    if output_msgs:
+        invocation.output_messages = output_msgs
+
+
 def _populate_llm_output(
     invocation: LLMInvocation,
     result: Any,
@@ -212,68 +262,18 @@ def _populate_llm_output(
     """Populate response metadata, OpenAI-compatible output messages, and token usage on LLMInvocation."""
     if result is None:
         return
-    resp_model = _enum_or_str(_get_field(result, "model"))
-    if resp_model:
+    if resp_model := _enum_or_str(_get_field(result, "model")):
         invocation.response_model_name = resp_model
         if backfill_request_model:
             invocation.request_model = resp_model
-    resp_id = _enum_or_str(_get_field(result, "id"))
-    if resp_id:
+    if resp_id := _enum_or_str(_get_field(result, "id")):
         invocation.response_id = resp_id
-
-    usage = _get_field(result, "usage")
-    if usage is not None:
-        in_tok = _safe_int(_get_field(usage, "prompt_tokens"))
-        if in_tok is None:
-            in_tok = _safe_int(_get_field(usage, "input_tokens"))
-        out_tok = _safe_int(_get_field(usage, "completion_tokens"))
-        if out_tok is None:
-            out_tok = _safe_int(_get_field(usage, "output_tokens"))
-        if in_tok is not None:
-            invocation.input_tokens = in_tok
-        if out_tok is not None:
-            invocation.output_tokens = out_tok
-
-        p_details = _get_field(usage, "prompt_tokens_details") or _get_field(usage, "input_tokens_details")
-        cache_read = _safe_int(_get_field(p_details, "cached_tokens"))
-        if cache_read is not None:
-            invocation.usage_cache_read_input_tokens = cache_read
-        cache_create = _safe_int(_get_field(p_details, "cache_creation_tokens"))
-        if cache_create is not None:
-            invocation.usage_cache_creation_input_tokens = cache_create
-        c_details = _get_field(usage, "completion_tokens_details")
-        reasoning_tok = _safe_int(_get_field(c_details, "reasoning_tokens"))
-        if reasoning_tok is not None:
-            invocation.attributes["gen_ai.usage.reasoning.output_tokens"] = reasoning_tok
+    _apply_llm_usage(invocation, _get_field(result, "usage"))
 
     choices = _as_list(_get_field(result, "choices"))
     if choices:
-        finish_reasons: list[str] = []
-        output_msgs: list[OutputMessage] = []
-        for choice in choices:
-            fr = _enum_or_str(_get_field(choice, "finish_reason")) or ""
-            if fr:
-                finish_reasons.append(fr)
-            if not capture_content:
-                continue
-            msg = _get_field(choice, "message") or _get_field(choice, "delta")
-            if msg is None:
-                continue
-            role = (_enum_or_str(_get_field(msg, "role")) or "assistant").lower()
-            parts: list[MessagePart] = []
-            reasoning = _get_field(msg, "reasoning_content")
-            if isinstance(reasoning, str) and reasoning:
-                parts.append(Reasoning(content=reasoning))
-            parts.extend(_extract_content_parts(_get_field(msg, "content")))
-            parts.extend(_parse_tool_calls(_get_field(msg, "tool_calls")))
-            if parts or fr:
-                output_msgs.append(OutputMessage(role=role, parts=parts, finish_reason=fr))
-        if finish_reasons:
-            invocation.finish_reasons = finish_reasons
-        if capture_content and output_msgs:
-            invocation.output_messages = output_msgs
-        return
-    if capture_content:
+        _apply_llm_choices(invocation, choices, capture_content=capture_content)
+    elif capture_content:
         invocation.output_messages = _to_output_messages(result)
 
 

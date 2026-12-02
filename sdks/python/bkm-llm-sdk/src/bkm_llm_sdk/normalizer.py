@@ -52,6 +52,27 @@ def _normalize_finish_reason(value: Any) -> Any:
     return _FINISH_REASON_MAP.get(value, value) if isinstance(value, str) else value
 
 
+def _normalize_single_message(msg: Any) -> tuple[Any, bool]:
+    if not isinstance(msg, dict):
+        return msg, False
+    msg_copy = dict(msg)
+    changed = False
+    fr = msg_copy.get("finish_reason")
+    mapped_fr = _normalize_finish_reason(fr)
+    if mapped_fr != fr:
+        msg_copy["finish_reason"] = mapped_fr
+        changed = True
+    parts = msg_copy.get("parts")
+    if isinstance(parts, list):
+        new_parts = [
+            {**p, "type": "blob"} if (isinstance(p, dict) and p.get("type") == "base64_blob") else p for p in parts
+        ]
+        if new_parts != parts:
+            msg_copy["parts"] = new_parts
+            changed = True
+    return msg_copy, changed
+
+
 def _normalize_message_list(raw: Any) -> Any:
     """Normalize finish_reason (e.g. 'tool_calls'/'tool_use' -> 'tool_call') and part type ('base64_blob' -> 'blob')."""
     was_str = isinstance(raw, str)
@@ -68,30 +89,10 @@ def _normalize_message_list(raw: Any) -> Any:
     if not isinstance(data, list):
         return raw
 
-    changed = False
-    out: list[Any] = []
-    for msg in data:
-        if not isinstance(msg, dict):
-            out.append(msg)
-            continue
-        msg_copy = dict(msg)
-        fr = msg_copy.get("finish_reason")
-        mapped_fr = _normalize_finish_reason(fr)
-        if mapped_fr != fr:
-            msg_copy["finish_reason"] = mapped_fr
-            changed = True
-        parts = msg_copy.get("parts")
-        if isinstance(parts, list):
-            new_parts = [
-                {**p, "type": "blob"} if (isinstance(p, dict) and p.get("type") == "base64_blob") else p for p in parts
-            ]
-            if new_parts != parts:
-                msg_copy["parts"] = new_parts
-                changed = True
-        out.append(msg_copy)
-
-    if not changed:
+    pairs = [_normalize_single_message(msg) for msg in data]
+    if not any(changed for _, changed in pairs):
         return raw
+    out = [msg for msg, _ in pairs]
     return json.dumps(out, ensure_ascii=False, separators=(",", ":")) if was_str else out
 
 

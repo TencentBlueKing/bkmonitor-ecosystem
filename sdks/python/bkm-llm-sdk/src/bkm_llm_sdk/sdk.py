@@ -126,6 +126,48 @@ def _activate_instrumentors() -> list[str]:
     return activated
 
 
+def _resolve_span_limits(max_content_length: int | None) -> SpanLimits | None:
+    if max_content_length is not None and max_content_length > 0:
+        return SpanLimits(max_attribute_length=max_content_length, max_span_attribute_length=max_content_length)
+    if not _clean_str(os.environ.get("OTEL_SPAN_ATTRIBUTE_VALUE_LENGTH_LIMIT")) and not _clean_str(
+        os.environ.get("OTEL_ATTRIBUTE_VALUE_LENGTH_LIMIT")
+    ):
+        return SpanLimits(
+            max_attribute_length=_DEFAULT_MAX_ATTRIBUTE_LENGTH,
+            max_span_attribute_length=_DEFAULT_MAX_ATTRIBUTE_LENGTH,
+        )
+    return None
+
+
+def _setup_metrics(
+    resource: Resource,
+    explicit_ep: str | None,
+    explicit_key: str | None,
+    headers: Mapping[str, str] | str | None,
+) -> MeterProvider | None:
+    if (_clean_str(os.environ.get("OTEL_METRICS_EXPORTER")) or "").lower() == "none":
+        return None
+    if type(metrics.get_meter_provider()).__name__ != "_ProxyMeterProvider":
+        return None
+    m_exp: Any = None
+    reader: Any = None
+    try:
+        m_exp = _build_otlp_metric_exporter(endpoint=explicit_ep, api_key=explicit_key, headers=headers)
+        reader = PeriodicExportingMetricReader(m_exp)
+        mp = MeterProvider(resource=resource, metric_readers=[reader], shutdown_on_exit=False)
+        metrics.set_meter_provider(mp)
+        return mp
+    except Exception as exc:
+        cleanup_target = reader if reader is not None else m_exp
+        if cleanup_target is not None:
+            try:
+                cleanup_target.shutdown()
+            except Exception:
+                pass
+        logger.warning("Failed to initialize OTel MeterProvider (failing open): %s", exc)
+        return None
+
+
 def init(
     service_name: str | None = None,
     endpoint: str | None = None,
@@ -167,19 +209,7 @@ def init(
         ]
 
         if is_proxy:
-            span_limits: SpanLimits | None = None
-            if max_content_length is not None and max_content_length > 0:
-                span_limits = SpanLimits(
-                    max_attribute_length=max_content_length, max_span_attribute_length=max_content_length
-                )
-            elif not _clean_str(os.environ.get("OTEL_SPAN_ATTRIBUTE_VALUE_LENGTH_LIMIT")) and not _clean_str(
-                os.environ.get("OTEL_ATTRIBUTE_VALUE_LENGTH_LIMIT")
-            ):
-                span_limits = SpanLimits(
-                    max_attribute_length=_DEFAULT_MAX_ATTRIBUTE_LENGTH,
-                    max_span_attribute_length=_DEFAULT_MAX_ATTRIBUTE_LENGTH,
-                )
-            tp = TracerProvider(resource=resource, span_limits=span_limits)
+            tp = TracerProvider(resource=resource, span_limits=_resolve_span_limits(max_content_length))
             for proc in procs:
                 tp.add_span_processor(proc)
             trace.set_tracer_provider(tp)
@@ -191,27 +221,8 @@ def init(
             logger.info("Detected existing OpenTelemetry TracerProvider; attached bkm-llm-sdk span processors.")
         _ATTACHED_PROCESSORS = procs
 
-        if (
-            enable_metrics
-            and (_clean_str(os.environ.get("OTEL_METRICS_EXPORTER")) or "").lower() != "none"
-            and type(metrics.get_meter_provider()).__name__ == "_ProxyMeterProvider"
-        ):
-            m_exp: Any = None
-            reader: Any = None
-            try:
-                m_exp = _build_otlp_metric_exporter(endpoint=explicit_ep, api_key=explicit_key, headers=headers)
-                reader = PeriodicExportingMetricReader(m_exp)
-                mp = MeterProvider(resource=resource, metric_readers=[reader], shutdown_on_exit=False)
-                metrics.set_meter_provider(mp)
-                _METER_PROVIDER = mp
-            except Exception as exc:
-                cleanup_target = reader if reader is not None else m_exp
-                if cleanup_target is not None:
-                    try:
-                        cleanup_target.shutdown()
-                    except Exception:
-                        pass
-                logger.warning("Failed to initialize OTel MeterProvider (failing open): %s", exc)
+        if enable_metrics:
+            _METER_PROVIDER = _setup_metrics(resource, explicit_ep, explicit_key, headers)
 
         _decorators._set_runtime_config(
             capture_content=capture_content,
