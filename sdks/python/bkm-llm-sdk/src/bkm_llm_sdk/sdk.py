@@ -7,13 +7,13 @@ import logging
 import os
 import threading
 import weakref
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
 from importlib.metadata import entry_points
 from typing import Any
 
 from opentelemetry import trace
 from opentelemetry.processor.baggage import BaggageSpanProcessor
-from opentelemetry.sdk._logs import LogRecordProcessor
 from opentelemetry.sdk._logs.export import BatchLogRecordProcessor
 from opentelemetry.sdk.metrics.export import PeriodicExportingMetricReader
 from opentelemetry.sdk.resources import Resource
@@ -36,7 +36,6 @@ from ._exporters import (
 )
 from ._processors import (
     _ContextAttributesSpanProcessor,
-    _SwappableLogRecordProcessor,
     _SwappableSpanProcessor,
 )
 from ._signals import (
@@ -44,44 +43,40 @@ from ._signals import (
 )
 from ._signals import (
     _has_native_google_adk_otel,
+    _safe_shutdown,
     _setup_logs_provider,
     _setup_metrics_provider,
+    _weak_add,
+    _weak_has,
 )
 from .normalizer import BkGenAiSpanExporter
 
-__all__ = [
-    "init",
-    "force_flush",
-    "shutdown",
-    "trace_context",
-]
+__all__ = ["init", "force_flush", "shutdown", "trace_context"]
 
 logger = logging.getLogger(__name__)
 
+
+@dataclass
+class _SignalState:
+    label: str
+    provider: Any = None
+    owned: bool = False
+    processors: list[Any] = field(default_factory=list)
+    host_proxy: Any = None
+    host_proxies: weakref.WeakKeyDictionary[object, Any] = field(default_factory=weakref.WeakKeyDictionary)
+    shutdown_providers: weakref.WeakSet[object] = field(default_factory=weakref.WeakSet)
+
+    def reset_snapshot(self) -> tuple[Any, bool, list[Any], Any]:
+        snap = (self.provider, self.owned, list(self.processors), self.host_proxy)
+        self.provider, self.owned, self.processors, self.host_proxy = None, False, [], None
+        return snap
+
+
 _INIT_LOCK = threading.Lock()
-_DEFAULT_TRACER_PROVIDER: Any = None
-_PROVIDER_OWNED = False
-_ATTACHED_PROCESSORS: list[SpanProcessor] = []
-_ACTIVE_HOST_PROXY: _SwappableSpanProcessor | None = None
-_HOST_PROXIES: weakref.WeakKeyDictionary[object, _SwappableSpanProcessor] = (
-    weakref.WeakKeyDictionary()
-)
-_SHUTDOWN_PROVIDERS: weakref.WeakSet[object] = weakref.WeakSet()
-
-_DEFAULT_METER_PROVIDER: Any = None
-_METER_PROVIDER_OWNED = False
-_SHUTDOWN_METER_PROVIDERS: weakref.WeakSet[object] = weakref.WeakSet()
-
-_DEFAULT_LOGGER_PROVIDER: Any = None
-_LOGGER_PROVIDER_OWNED = False
-_ATTACHED_LOG_PROCESSORS: list[LogRecordProcessor] = []
-_ACTIVE_HOST_LOG_PROXY: _SwappableLogRecordProcessor | None = None
-_HOST_LOG_PROXIES: weakref.WeakKeyDictionary[object, _SwappableLogRecordProcessor] = (
-    weakref.WeakKeyDictionary()
-)
-_SHUTDOWN_LOGGER_PROVIDERS: weakref.WeakSet[object] = weakref.WeakSet()
+_TRACES = _SignalState("TracerProvider")
+_METRICS = _SignalState("MeterProvider")
+_LOGS = _SignalState("LoggerProvider")
 _ATTACHED_LOGGING_HANDLERS: list[tuple[logging.Logger, logging.Handler]] = []
-
 _ATEXIT_REGISTERED = False
 
 
@@ -103,60 +98,39 @@ def _setup_tracing(
     headers: Mapping[str, str] | str | None,
     max_content_length: int | None,
 ) -> bool:
-    """Attach span processors to host TracerProvider or install an owned TracerProvider."""
-    global \
-        _DEFAULT_TRACER_PROVIDER, \
-        _PROVIDER_OWNED, \
-        _ATTACHED_PROCESSORS, \
-        _ACTIVE_HOST_PROXY
-
-    owned_trace_exporter: SpanExporter | None = None
-    baggage_processor: SpanProcessor | None = None
-    span_processor: SpanProcessor | None = None
+    exporter: SpanExporter | None = None
+    baggage_proc: SpanProcessor | None = None
+    span_proc: SpanProcessor | None = None
     provider: TracerProvider | None = None
     baggage_attached = False
     span_attached = False
     try:
-        owned_trace_exporter = _build_otlp_exporter(
-            endpoint=explicit_endpoint,
-            api_key=api_key,
-            headers=headers,
-        )
-        wrapped_exporter = BkGenAiSpanExporter(owned_trace_exporter)
-
-        baggage_processor = BaggageSpanProcessor(_default_baggage_predicate)
-        context_attr_processor = _ContextAttributesSpanProcessor()
-        span_processor = BatchSpanProcessor(wrapped_exporter)
+        exporter = _build_otlp_exporter(endpoint=explicit_endpoint, api_key=api_key, headers=headers)
+        baggage_proc = BaggageSpanProcessor(_default_baggage_predicate)
+        ctx_proc = _ContextAttributesSpanProcessor()
+        span_proc = BatchSpanProcessor(BkGenAiSpanExporter(exporter))
+        procs: list[Any] = [baggage_proc, ctx_proc, span_proc]
 
         if not is_proxy:
             try:
-                proxy = _HOST_PROXIES.get(existing_provider)
+                proxy = _TRACES.host_proxies.get(existing_provider)
             except TypeError:
                 proxy = None
             if proxy is None:
                 proxy = _SwappableSpanProcessor()
                 existing_provider.add_span_processor(proxy)
                 try:
-                    _HOST_PROXIES[existing_provider] = proxy
+                    _TRACES.host_proxies[existing_provider] = proxy
                 except TypeError:
                     pass
-            proxy.swap((baggage_processor, context_attr_processor, span_processor))
-            _DEFAULT_TRACER_PROVIDER = existing_provider
-            _PROVIDER_OWNED = False
-            _ATTACHED_PROCESSORS = [baggage_processor, context_attr_processor, span_processor]
-            _ACTIVE_HOST_PROXY = proxy
-            logger.info(
-                "Detected existing OpenTelemetry TracerProvider; attached bkm-llm-sdk "
-                "span processors to it (host resource and span_limits remain active)."
-            )
+            proxy.swap(tuple(procs))
+            _TRACES.provider, _TRACES.owned, _TRACES.processors, _TRACES.host_proxy = existing_provider, False, procs, proxy
+            logger.info("Detected existing OpenTelemetry TracerProvider; attached bkm-llm-sdk span processors.")
             return True
 
         span_limits: SpanLimits | None = None
         if max_content_length is not None and max_content_length > 0:
-            span_limits = SpanLimits(
-                max_attribute_length=max_content_length,
-                max_span_attribute_length=max_content_length,
-            )
+            span_limits = SpanLimits(max_attribute_length=max_content_length, max_span_attribute_length=max_content_length)
         elif not _clean_str(os.environ.get("OTEL_SPAN_ATTRIBUTE_VALUE_LENGTH_LIMIT")) and not _clean_str(
             os.environ.get("OTEL_ATTRIBUTE_VALUE_LENGTH_LIMIT")
         ):
@@ -166,47 +140,28 @@ def _setup_tracing(
             )
 
         provider = TracerProvider(resource=resource_factory(), span_limits=span_limits)
-        provider.add_span_processor(baggage_processor)
+        provider.add_span_processor(baggage_proc)
         baggage_attached = True
-        provider.add_span_processor(context_attr_processor)
-        provider.add_span_processor(span_processor)
+        provider.add_span_processor(ctx_proc)
+        provider.add_span_processor(span_proc)
         span_attached = True
         trace.set_tracer_provider(provider)
         if trace.get_tracer_provider() is not provider:
             logger.warning("Global OpenTelemetry TracerProvider changed concurrently during init(); aborting.")
             provider.shutdown()
             return False
-        _DEFAULT_TRACER_PROVIDER = provider
-        _PROVIDER_OWNED = True
-        _ATTACHED_PROCESSORS = [baggage_processor, context_attr_processor, span_processor]
-        _ACTIVE_HOST_PROXY = None
+        _TRACES.provider, _TRACES.owned, _TRACES.processors, _TRACES.host_proxy = provider, True, procs, None
         return True
     except Exception:
         if provider is not None:
             if trace.get_tracer_provider() is provider:
-                try:
-                    _SHUTDOWN_PROVIDERS.add(provider)
-                except TypeError:
-                    pass
-            try:
-                provider.shutdown()
-            except Exception:
-                pass
-        if not baggage_attached and baggage_processor is not None:
-            try:
-                baggage_processor.shutdown()
-            except Exception:
-                pass
-        if not span_attached and span_processor is not None:
-            try:
-                span_processor.shutdown()
-            except Exception:
-                pass
-        elif span_processor is None and owned_trace_exporter is not None:
-            try:
-                owned_trace_exporter.shutdown()
-            except Exception:
-                pass
+                _weak_add(_TRACES.shutdown_providers, provider)
+            _safe_shutdown(provider)
+        _safe_shutdown(
+            baggage_proc if not baggage_attached else None,
+            span_proc if not span_attached else None,
+            exporter if span_proc is None else None,
+        )
         raise
 
 
@@ -223,116 +178,92 @@ def init(
     enable_logs: bool = False,
 ) -> list[str]:
     """Initialize BlueKing Monitor OTel providers (Traces, Metrics, optional Logs) and auto-instrument GenAI frameworks."""
-    global \
-        _ATEXIT_REGISTERED, \
-        _DEFAULT_METER_PROVIDER, \
-        _METER_PROVIDER_OWNED, \
-        _DEFAULT_LOGGER_PROVIDER, \
-        _LOGGER_PROVIDER_OWNED, \
-        _ATTACHED_LOG_PROCESSORS, \
-        _ACTIVE_HOST_LOG_PROXY
+    global _ATEXIT_REGISTERED
 
     with _INIT_LOCK:
         if not enabled:
             logger.info("bkm-llm-sdk tracing is disabled.")
             return []
-
-        if _DEFAULT_TRACER_PROVIDER is not None:
+        if _TRACES.provider is not None:
             logger.debug("bkm-llm-sdk already initialized; skipping duplicate init().")
             return []
 
-        existing_provider = trace.get_tracer_provider()
-        try:
-            already_shutdown = existing_provider in _SHUTDOWN_PROVIDERS
-        except TypeError:
-            already_shutdown = False
-        if already_shutdown:
+        existing_tp = trace.get_tracer_provider()
+        if _weak_has(_TRACES.shutdown_providers, existing_tp):
             logger.warning(
-                "Global OpenTelemetry TracerProvider was already shut down and cannot be "
-                "re-initialized in the same process; use bkm_llm_sdk.force_flush() instead."
+                "Global OpenTelemetry TracerProvider was already shut down; use bkm_llm_sdk.force_flush() instead."
             )
             return []
 
-        is_proxy = isinstance(existing_provider, trace.ProxyTracerProvider)
-        if not is_proxy and not callable(getattr(existing_provider, "add_span_processor", None)):
-            logger.warning(
-                "Detected existing non-SDK TracerProvider (%s) without add_span_processor(); skipping setup.",
-                type(existing_provider).__name__,
-            )
+        is_proxy = isinstance(existing_tp, trace.ProxyTracerProvider)
+        if not is_proxy and not callable(getattr(existing_tp, "add_span_processor", None)):
+            logger.warning("Detected existing non-SDK TracerProvider (%s); skipping setup.", type(existing_tp).__name__)
             return []
 
-        resolved_enable_metrics = (
-            enable_metrics
-            and (_clean_str(os.environ.get("OTEL_METRICS_EXPORTER")) or "").lower() != "none"
-        )
         _configure_default_env(capture_content=capture_content, enable_logs=enable_logs)
-
-        explicit_service_name = _clean_str(service_name)
-        explicit_endpoint = _clean_str(endpoint)
+        explicit_svc = _clean_str(service_name)
+        explicit_ep = _clean_str(endpoint)
         explicit_key = _clean_str(api_key)
         cached_resource: Resource | None = None
 
-        def _get_shared_resource() -> Resource:
+        def _get_resource() -> Resource:
             nonlocal cached_resource
             if cached_resource is None:
-                cached_resource = _build_resource(explicit_service_name)
+                cached_resource = _build_resource(explicit_svc)
             return cached_resource
 
         if not _setup_tracing(
-            existing_provider=existing_provider,
+            existing_provider=existing_tp,
             is_proxy=is_proxy,
-            resource_factory=_get_shared_resource,
-            explicit_endpoint=explicit_endpoint,
+            resource_factory=_get_resource,
+            explicit_endpoint=explicit_ep,
             api_key=explicit_key,
             headers=headers,
             max_content_length=max_content_length,
         ):
             return []
 
-        if resolved_enable_metrics:
+        if enable_metrics and (_clean_str(os.environ.get("OTEL_METRICS_EXPORTER")) or "").lower() != "none":
             try:
                 mp = _setup_metrics_provider(
-                    resource_factory=_get_shared_resource,
-                    explicit_endpoint=explicit_endpoint,
+                    resource_factory=_get_resource,
+                    explicit_endpoint=explicit_ep,
                     api_key=explicit_key,
                     headers=headers,
-                    shutdown_meter_providers=_SHUTDOWN_METER_PROVIDERS,
+                    shutdown_meter_providers=_METRICS.shutdown_providers,
                     build_metric_exporter=_build_otlp_metric_exporter,
                     metric_reader_cls=PeriodicExportingMetricReader,
                 )
                 if mp is not None:
-                    _DEFAULT_METER_PROVIDER = mp
-                    _METER_PROVIDER_OWNED = True
+                    _METRICS.provider, _METRICS.owned = mp, True
             except Exception as exc:
                 logger.warning("Failed to initialize OTel MeterProvider (failing open): %s", exc)
 
         if enable_logs:
             try:
                 log_res = _setup_logs_provider(
-                    resource_factory=_get_shared_resource,
-                    explicit_endpoint=explicit_endpoint,
+                    resource_factory=_get_resource,
+                    explicit_endpoint=explicit_ep,
                     api_key=explicit_key,
                     headers=headers,
-                    shutdown_logger_providers=_SHUTDOWN_LOGGER_PROVIDERS,
-                    host_log_proxies=_HOST_LOG_PROXIES,
+                    shutdown_logger_providers=_LOGS.shutdown_providers,
+                    host_log_proxies=_LOGS.host_proxies,
                     build_log_exporter=_build_otlp_log_exporter,
                     batch_log_processor_cls=BatchLogRecordProcessor,
                 )
                 if log_res is not None:
                     if log_res.attached_handler is not None:
                         _ATTACHED_LOGGING_HANDLERS.append(log_res.attached_handler)
-                    _DEFAULT_LOGGER_PROVIDER = log_res.provider
-                    _LOGGER_PROVIDER_OWNED = log_res.owned
-                    _ATTACHED_LOG_PROCESSORS = log_res.processors
-                    _ACTIVE_HOST_LOG_PROXY = log_res.active_host_proxy
+                    _LOGS.provider = log_res.provider
+                    _LOGS.owned = log_res.owned
+                    _LOGS.processors = list(log_res.processors)
+                    _LOGS.host_proxy = log_res.active_host_proxy
             except Exception as exc:
                 logger.warning("Failed to initialize OTel LoggerProvider (failing open): %s", exc)
 
         _decorators._set_runtime_config(
             capture_content=capture_content,
-            max_capture_chars=(
-                max_content_length if (max_content_length is not None and max_content_length > 0) else None
-            ),
+            max_capture_chars=max_content_length if (max_content_length is not None and max_content_length > 0) else None,
         )
 
         if _ATEXIT_REGISTERED:
@@ -346,15 +277,7 @@ def init(
     return _activate_instrumentors()
 
 
-def _flush_signal(
-    *,
-    label: str,
-    provider: Any,
-    owned: bool,
-    host_proxy: Any,
-    processors: Sequence[Any],
-    timeout_millis: int,
-) -> bool:
+def _flush_snapshot(label: str, provider: Any, owned: bool, host_proxy: Any, processors: list[Any], timeout_millis: int) -> bool:
     if provider is None:
         return True
     if owned:
@@ -376,138 +299,39 @@ def _flush_signal(
     return ok
 
 
-def _shutdown_signal(
-    *,
-    label: str,
-    provider: Any,
-    owned: bool,
-    processors: Sequence[Any],
-) -> None:
-    if provider is None:
-        return
-    if owned:
-        try:
-            provider.shutdown()
-        except Exception as exc:
-            logger.debug("Failed to shut down owned %s: %s", label, exc)
-        return
-    for proc in processors:
-        try:
-            proc.shutdown()
-        except Exception as exc:
-            logger.debug("Failed to shut down attached %s processor %s: %s", label, proc, exc)
-
-
 def force_flush(timeout_millis: int = 30000) -> bool:
     """Flush buffered spans, metrics, and logs without shutting down providers."""
     with _INIT_LOCK:
-        provider = _DEFAULT_TRACER_PROVIDER
-        owned = _PROVIDER_OWNED
-        processors = list(_ATTACHED_PROCESSORS)
-        host_proxy = _ACTIVE_HOST_PROXY
-        meter_provider = _DEFAULT_METER_PROVIDER
-        meter_owned = _METER_PROVIDER_OWNED
-        logger_provider = _DEFAULT_LOGGER_PROVIDER
-        logger_owned = _LOGGER_PROVIDER_OWNED
-        log_processors = list(_ATTACHED_LOG_PROCESSORS)
-        host_log_proxy = _ACTIVE_HOST_LOG_PROXY
-
-    ok = _flush_signal(
-        label="TracerProvider",
-        provider=provider,
-        owned=owned,
-        host_proxy=host_proxy,
-        processors=processors,
-        timeout_millis=timeout_millis,
-    )
-    if meter_provider is not None and meter_owned:
-        if not _flush_signal(
-            label="MeterProvider",
-            provider=meter_provider,
-            owned=True,
-            host_proxy=None,
-            processors=(),
-            timeout_millis=timeout_millis,
-        ):
+        snaps = [
+            (s.label, s.provider, s.owned, s.host_proxy, list(s.processors))
+            for s in (_TRACES, _METRICS, _LOGS)
+            if s is not _METRICS or s.owned
+        ]
+    ok = True
+    for label, provider, owned, host_proxy, procs in snaps:
+        if not _flush_snapshot(label, provider, owned, host_proxy, procs, timeout_millis):
             ok = False
-    if not _flush_signal(
-        label="LoggerProvider",
-        provider=logger_provider,
-        owned=logger_owned,
-        host_proxy=host_log_proxy,
-        processors=log_processors,
-        timeout_millis=timeout_millis,
-    ):
-        ok = False
     return ok
 
 
 def shutdown() -> None:
     """Flush and shut down SDK-managed tracing, metrics, and logging resources without closing host providers."""
-    global \
-        _DEFAULT_TRACER_PROVIDER, \
-        _PROVIDER_OWNED, \
-        _ATTACHED_PROCESSORS, \
-        _ACTIVE_HOST_PROXY, \
-        _DEFAULT_METER_PROVIDER, \
-        _METER_PROVIDER_OWNED, \
-        _DEFAULT_LOGGER_PROVIDER, \
-        _LOGGER_PROVIDER_OWNED, \
-        _ATTACHED_LOG_PROCESSORS, \
-        _ACTIVE_HOST_LOG_PROXY
-    old_procs: tuple[SpanProcessor, ...] = ()
-    old_log_procs: tuple[LogRecordProcessor, ...] = ()
+    to_shutdown: list[tuple[str, Any, bool, Any]] = []
     with _INIT_LOCK:
-        provider = _DEFAULT_TRACER_PROVIDER
-        owned = _PROVIDER_OWNED
-        processors = list(_ATTACHED_PROCESSORS)
-        host_proxy = _ACTIVE_HOST_PROXY
-        _DEFAULT_TRACER_PROVIDER = None
-        _PROVIDER_OWNED = False
-        _ATTACHED_PROCESSORS = []
-        _ACTIVE_HOST_PROXY = None
-
-        meter_provider = _DEFAULT_METER_PROVIDER
-        meter_owned = _METER_PROVIDER_OWNED
-        _DEFAULT_METER_PROVIDER = None
-        _METER_PROVIDER_OWNED = False
-
-        logger_provider = _DEFAULT_LOGGER_PROVIDER
-        logger_owned = _LOGGER_PROVIDER_OWNED
-        log_processors = list(_ATTACHED_LOG_PROCESSORS)
-        host_log_proxy = _ACTIVE_HOST_LOG_PROXY
         attached_handlers = list(_ATTACHED_LOGGING_HANDLERS)
-        _DEFAULT_LOGGER_PROVIDER = None
-        _LOGGER_PROVIDER_OWNED = False
-        _ATTACHED_LOG_PROCESSORS = []
-        _ACTIVE_HOST_LOG_PROXY = None
         _ATTACHED_LOGGING_HANDLERS.clear()
-
         _decorators._reset_runtime_config()
 
-        if provider is not None:
+        for sig in (_TRACES, _METRICS, _LOGS):
+            provider, owned, procs, host_proxy = sig.reset_snapshot()
+            if provider is None or (sig is _METRICS and not owned):
+                continue
             if owned:
-                try:
-                    _SHUTDOWN_PROVIDERS.add(provider)
-                except TypeError:
-                    pass
-            elif host_proxy is not None:
-                old_procs = host_proxy.swap(())
-
-        if meter_provider is not None and meter_owned:
-            try:
-                _SHUTDOWN_METER_PROVIDERS.add(meter_provider)
-            except TypeError:
-                pass
-
-        if logger_provider is not None:
-            if logger_owned:
-                try:
-                    _SHUTDOWN_LOGGER_PROVIDERS.add(logger_provider)
-                except TypeError:
-                    pass
-            elif host_log_proxy is not None:
-                old_log_procs = host_log_proxy.swap(())
+                _weak_add(sig.shutdown_providers, provider)
+                to_shutdown.append((sig.label, provider, True, ()))
+            else:
+                old = host_proxy.swap(()) if host_proxy is not None else ()
+                to_shutdown.append((sig.label, provider, False, old or procs))
 
     for target_logger, handler in attached_handlers:
         try:
@@ -515,22 +339,15 @@ def shutdown() -> None:
         except Exception as exc:
             logger.debug("Failed to detach logging handler %s: %s", handler, exc)
 
-    _shutdown_signal(
-        label="TracerProvider",
-        provider=provider,
-        owned=owned,
-        processors=old_procs or processors,
-    )
-    if meter_provider is not None and meter_owned:
-        _shutdown_signal(
-            label="MeterProvider",
-            provider=meter_provider,
-            owned=True,
-            processors=(),
-        )
-    _shutdown_signal(
-        label="LoggerProvider",
-        provider=logger_provider,
-        owned=logger_owned,
-        processors=old_log_procs or log_processors,
-    )
+    for label, provider, owned, procs in to_shutdown:
+        if owned:
+            try:
+                provider.shutdown()
+            except Exception as exc:
+                logger.debug("Failed to shut down owned %s: %s", label, exc)
+        else:
+            for proc in procs:
+                try:
+                    proc.shutdown()
+                except Exception as exc:
+                    logger.debug("Failed to shut down attached %s processor %s: %s", label, proc, exc)
