@@ -6,11 +6,12 @@ import functools
 import inspect
 import logging
 import threading
+import timeit
 from collections.abc import AsyncIterator, Callable, Iterator, Mapping
 from typing import Any, ParamSpec, TypeVar
 
 from opentelemetry import _logs, baggage, context, metrics, trace
-from opentelemetry.trace import Span
+from opentelemetry.trace import Span, Status, StatusCode
 from opentelemetry.util.genai.extended_handler import ExtendedTelemetryHandler
 from opentelemetry.util.genai.extended_types import (
     EmbeddingInvocation,
@@ -28,7 +29,6 @@ from ._messages import (
     _populate_llm_input,
     _populate_llm_output,
     _select_agent_input,
-    _StreamAccumulator,
     _to_input_messages,
     _to_output_messages,
 )
@@ -39,11 +39,7 @@ from ._state import (
     _consume_annotated_fields,
     _mark_annotated_fields,
     _merge_context_attributes,
-    _safe_detach,
-    _safe_end_span,
     _safe_json,
-    _safe_record_error,
-    _safe_str,
 )
 
 logger = logging.getLogger("bkm_llm_sdk.decorators")
@@ -68,6 +64,14 @@ def _get_handler() -> ExtendedTelemetryHandler:
         )
         _CACHED_PROVIDERS = providers
         return _CACHED_HANDLER
+
+
+def _detach(token: object | None) -> None:
+    if token is not None:
+        try:
+            context.detach(token)  # type: ignore[arg-type]
+        except Exception:
+            pass
 
 
 def annotate(
@@ -107,10 +111,7 @@ def annotate(
         if isinstance(tags, Mapping):
             for k, v in tags.items():
                 if isinstance(k, str) and k and v is not None:
-                    try:
-                        target.set_attribute(k, v if isinstance(v, (bool, int, float, str)) else _safe_json(v))
-                    except Exception as exc:
-                        logger.debug("annotate() skipped tag %r: %s", k, exc)
+                    target.set_attribute(k, v if isinstance(v, (bool, int, float, str)) else _safe_json(v))
     except Exception as exc:
         logger.debug("annotate() failed open: %s", exc)
 
@@ -126,14 +127,6 @@ def _build_parent_context(clean_conversation_id: str | None, clean_user_id: str 
         parent_ctx = baggage.set_baggage("user.id", clean_user_id, context=parent_ctx)
         ctx_attrs["user.id"] = clean_user_id
     return _merge_context_attributes(parent_ctx, ctx_attrs) if ctx_attrs else parent_ctx
-
-
-def _detach_on_error(inv: Any, tok: object | None) -> None:
-    if inv is not None and getattr(inv, "context_token", None) is not None:
-        _safe_detach(inv.context_token)
-        inv.context_token = None
-    elif tok is not None:
-        _safe_detach(tok)
 
 
 def _clear_annotated_inputs(inv: Any, annotated: set[str]) -> None:
@@ -192,7 +185,7 @@ def _make_decorator(
                 if tool_id_params:
                     for p in tool_id_params:
                         if bound.get(p) not in (None, ""):
-                            tool_call_id = _safe_str(bound[p])
+                            tool_call_id = str(bound[p])
                             break
                     bound = {k: v for k, v in bound.items() if k not in tool_id_params}
 
@@ -296,12 +289,13 @@ def _make_decorator(
                             if _state._should_capture_content() and result is not None and "output" not in annotated:
                                 span.set_attribute("gen_ai.output.messages", _format_parts_messages("assistant", result))
                     finally:
-                        _safe_detach(tok)
-                        _safe_end_span(span)
+                        _detach(tok)
+                        span.end()
             except Exception as exc:
                 logger.debug("Failed to finalize %s span: %s", operation, exc)
-                _detach_on_error(inv, tok)
-                _safe_end_span(span)
+                _detach(getattr(inv, "context_token", None) if inv is not None else tok)
+                if span is not None:
+                    span.end()
             return result
 
         def _finish_err(
@@ -313,7 +307,7 @@ def _make_decorator(
                     _clear_annotated_inputs(inv, annotated)
                     if span is not None and span.is_recording() and isinstance(exc, Exception):
                         span.record_exception(exc)
-                    err = Error(message=_safe_str(exc), type=type(exc))
+                    err = Error(message=str(exc), type=type(exc))
                     if operation == "chat":
                         handler.fail_llm(inv, err)
                     elif operation == "invoke_agent":
@@ -323,43 +317,34 @@ def _make_decorator(
                     elif operation == "embeddings":
                         handler.fail_embedding(inv, err)
                 elif span is not None:
-                    _safe_record_error(span, exc)
-                    _safe_detach(tok)
-                    _safe_end_span(span)
+                    if span.is_recording():
+                        if isinstance(exc, Exception):
+                            span.record_exception(exc)
+                        span.set_status(Status(StatusCode.ERROR, str(exc)))
+                        span.set_attribute("error.type", type(exc).__qualname__)
+                    _detach(tok)
+                    span.end()
             except Exception as err_exc:
                 logger.debug("Failed to record error on %s span: %s", operation, err_exc)
-                _detach_on_error(inv, tok)
-                _safe_end_span(span)
+                _detach(getattr(inv, "context_token", None) if inv is not None else tok)
+                if span is not None:
+                    span.end()
 
-        def _prepare_gen(
-            handler: ExtendedTelemetryHandler | None, inv: Any, tok: object | None, backfill_model: bool
-        ) -> tuple[bool, int, _StreamAccumulator | None]:
+        def _detach_gen_start(handler: ExtendedTelemetryHandler | None, inv: Any, tok: object | None) -> tuple[bool, int]:
             if handler is not None and inv is not None:
                 if operation == "chat":
                     handler.detach_llm_context(inv)
                 else:
-                    _safe_detach(inv.context_token)
+                    _detach(inv.context_token)
                     inv.context_token = None
             else:
-                _safe_detach(tok)
+                _detach(tok)
             capture = _state._should_capture_content()
-            max_chars = _state._max_stream_capture_chars() if capture else 0
-            acc = (
-                _StreamAccumulator(handler, inv, capture_content=capture, max_chars=max_chars, backfill_request_model=backfill_model)
-                if (operation == "chat" and handler is not None and inv is not None)
-                else None
-            )
-            return capture, max_chars, acc
+            return capture, (_state._max_stream_capture_chars() if capture else 0)
 
-        def _capture_chunk(
-            chunk: Any, acc: _StreamAccumulator | None, capture: bool, chunks: list[Any], chars: int, max_chars: int
-        ) -> int:
-            if acc is not None:
-                try:
-                    acc.on_chunk(chunk)
-                except Exception as exc:
-                    logger.debug("Failed to process %s stream chunk: %s", operation, exc)
-                return chars
+        def _capture_chunk(inv: Any, chunk: Any, capture: bool, chunks: list[Any], chars: int, max_chars: int) -> int:
+            if operation == "chat" and inv is not None and inv.monotonic_first_token_s is None and chunk:
+                inv.monotonic_first_token_s = timeit.default_timer()
             if not capture or chars >= max_chars:
                 return chars
             if isinstance(chunk, str):
@@ -376,15 +361,11 @@ def _make_decorator(
             inv: Any,
             span: Span | None,
             ctx_with_span: Any,
-            acc: _StreamAccumulator | None,
             err: BaseException | None,
             capture: bool,
             chunks: list[Any],
             backfill_model: bool,
         ) -> None:
-            if acc is not None:
-                acc.finalize(err)
-                return
             if handler is not None and inv is not None and operation != "chat":
                 inv.context_token = context.attach(ctx_with_span)
             if err is not None:
@@ -393,32 +374,25 @@ def _make_decorator(
             final_val: Any = ("".join(chunks) if chunks and all(isinstance(c, str) for c in chunks) else chunks) if capture else None
             _finish_ok(handler, inv, span, None, final_val, backfill_model=backfill_model)
 
-        raw_func: Any = func
-        call_fn = (
-            getattr(type(func), "__call__", None)  # noqa: B004
-            if callable(func) and not inspect.isroutine(func) and not inspect.isclass(func)
-            else None
-        )
-
-        if inspect.isasyncgenfunction(raw_func) or (call_fn is not None and inspect.isasyncgenfunction(call_fn)):
+        if inspect.isasyncgenfunction(func):
 
             @functools.wraps(func)
             async def async_gen_wrapper(*args: P.args, **kwargs: P.kwargs) -> AsyncIterator[Any]:
                 started = _start_call(args, kwargs)
                 if started is None:
-                    async for item in raw_func(*args, **kwargs):
+                    async for item in func(*args, **kwargs):
                         yield item
                     return
                 handler, inv, span, ctx_with_span, tok, backfill = started
-                capture, max_chars, acc = _prepare_gen(handler, inv, tok, backfill)
+                capture, max_chars = _detach_gen_start(handler, inv, tok)
                 chunks: list[Any] = []
                 chars, err, it = 0, None, None
                 try:
                     step_tok = context.attach(ctx_with_span)
                     try:
-                        it = raw_func(*args, **kwargs)
+                        it = func(*args, **kwargs)
                     finally:
-                        _safe_detach(step_tok)
+                        _detach(step_tok)
                     while True:
                         step_tok = context.attach(ctx_with_span)
                         try:
@@ -426,8 +400,8 @@ def _make_decorator(
                         except StopAsyncIteration:
                             break
                         finally:
-                            _safe_detach(step_tok)
-                        chars = _capture_chunk(chunk, acc, capture, chunks, chars, max_chars)
+                            _detach(step_tok)
+                        chars = _capture_chunk(inv, chunk, capture, chunks, chars, max_chars)
                         yield chunk
                 except GeneratorExit:
                     if it is not None and callable(getattr(it, "aclose", None)):
@@ -438,34 +412,34 @@ def _make_decorator(
                             err = exc
                             raise
                         finally:
-                            _safe_detach(step_tok)
+                            _detach(step_tok)
                     raise
                 except BaseException as exc:
                     err = exc
                     raise
                 finally:
-                    _finalize_gen(handler, inv, span, ctx_with_span, acc, err, capture, chunks, backfill)
+                    _finalize_gen(handler, inv, span, ctx_with_span, err, capture, chunks, backfill)
 
             return async_gen_wrapper  # type: ignore[return-value]
 
-        if inspect.isgeneratorfunction(raw_func) or (call_fn is not None and inspect.isgeneratorfunction(call_fn)):
+        if inspect.isgeneratorfunction(func):
 
             @functools.wraps(func)
             def sync_gen_wrapper(*args: P.args, **kwargs: P.kwargs) -> Iterator[Any]:
                 started = _start_call(args, kwargs)
                 if started is None:
-                    yield from raw_func(*args, **kwargs)
+                    yield from func(*args, **kwargs)
                     return
                 handler, inv, span, ctx_with_span, tok, backfill = started
-                capture, max_chars, acc = _prepare_gen(handler, inv, tok, backfill)
+                capture, max_chars = _detach_gen_start(handler, inv, tok)
                 chunks: list[Any] = []
                 chars, err, it = 0, None, None
                 try:
                     step_tok = context.attach(ctx_with_span)
                     try:
-                        it = raw_func(*args, **kwargs)
+                        it = func(*args, **kwargs)
                     finally:
-                        _safe_detach(step_tok)
+                        _detach(step_tok)
                     while True:
                         step_tok = context.attach(ctx_with_span)
                         try:
@@ -473,8 +447,8 @@ def _make_decorator(
                         except StopIteration:
                             break
                         finally:
-                            _safe_detach(step_tok)
-                        chars = _capture_chunk(chunk, acc, capture, chunks, chars, max_chars)
+                            _detach(step_tok)
+                        chars = _capture_chunk(inv, chunk, capture, chunks, chars, max_chars)
                         yield chunk
                 except GeneratorExit:
                     if it is not None and callable(getattr(it, "close", None)):
@@ -485,26 +459,26 @@ def _make_decorator(
                             err = exc
                             raise
                         finally:
-                            _safe_detach(step_tok)
+                            _detach(step_tok)
                     raise
                 except BaseException as exc:
                     err = exc
                     raise
                 finally:
-                    _finalize_gen(handler, inv, span, ctx_with_span, acc, err, capture, chunks, backfill)
+                    _finalize_gen(handler, inv, span, ctx_with_span, err, capture, chunks, backfill)
 
             return sync_gen_wrapper  # type: ignore[return-value]
 
-        if inspect.iscoroutinefunction(raw_func) or (call_fn is not None and inspect.iscoroutinefunction(call_fn)):
+        if inspect.iscoroutinefunction(func):
 
             @functools.wraps(func)
             async def async_wrapper(*args: P.args, **kwargs: P.kwargs) -> Any:
                 started = _start_call(args, kwargs)
                 if started is None:
-                    return await raw_func(*args, **kwargs)
+                    return await func(*args, **kwargs)
                 handler, inv, span, _, tok, backfill = started
                 try:
-                    result = await raw_func(*args, **kwargs)
+                    result = await func(*args, **kwargs)
                 except BaseException as exc:
                     _finish_err(handler, inv, span, tok, exc)
                     raise

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import copy
 import json
 import logging
 from collections.abc import Mapping, Sequence
@@ -75,15 +74,8 @@ def _normalize_message_list(raw: Any) -> Any:
             changed = True
         parts = msg_copy.get("parts")
         if isinstance(parts, list):
-            new_parts = []
-            parts_changed = False
-            for part in parts:
-                if isinstance(part, dict) and part.get("type") == "base64_blob":
-                    new_parts.append({**part, "type": "blob"})
-                    parts_changed = True
-                else:
-                    new_parts.append(part)
-            if parts_changed:
+            new_parts = [{**p, "type": "blob"} if (isinstance(p, dict) and p.get("type") == "base64_blob") else p for p in parts]
+            if new_parts != parts:
                 msg_copy["parts"] = new_parts
                 changed = True
         out.append(msg_copy)
@@ -97,13 +89,11 @@ def normalize_attributes(attrs: Mapping[str, Any] | None) -> dict[str, Any]:
     """Convert LoongSuite GenAI attributes into BlueKing standard OTel GenAI attributes."""
     out = dict(attrs.items()) if attrs is not None else {}
 
-    # 1. TTFT: LoongSuite nanoseconds int -> BlueKing seconds float
     if "gen_ai.response.time_to_first_token" in out:
         raw_ttft = out.pop("gen_ai.response.time_to_first_token")
         if isinstance(raw_ttft, (int, float)) and not isinstance(raw_ttft, bool):
             out.setdefault("gen_ai.response.time_to_first_chunk", float(raw_ttft) / 1_000_000_000.0)
 
-    # 2. Rename legacy/LoongSuite keys to BlueKing standard keys
     for old_key, new_key in (
         ("gen_ai.usage.cache_creation.input_tokens", "gen_ai.usage.cache_write.input_tokens"),
         ("gen_ai.session.id", "gen_ai.conversation.id"),
@@ -115,19 +105,16 @@ def normalize_attributes(attrs: Mapping[str, Any] | None) -> dict[str, Any]:
 
     out.pop("gen_ai.span.kind", None)
 
-    # 3. Normalize finish_reasons enum ('tool_calls'/'tool_use' -> 'tool_call', etc.)
     reasons = out.get("gen_ai.response.finish_reasons")
     if isinstance(reasons, tuple):
         out["gen_ai.response.finish_reasons"] = tuple(_normalize_finish_reason(r) for r in reasons)
     elif isinstance(reasons, list):
         out["gen_ai.response.finish_reasons"] = [_normalize_finish_reason(r) for r in reasons]
 
-    # 4. Normalize non-standard tool type class names (e.g. Google ADK 'FunctionTool' -> 'function')
     tool_type = out.get("gen_ai.tool.type")
     if isinstance(tool_type, str) and tool_type not in _VALID_TOOL_TYPES:
         out["gen_ai.tool.type"] = "function"
 
-    # 5. Normalize message JSON payloads (finish_reason + base64_blob)
     for msg_key in ("gen_ai.input.messages", "gen_ai.output.messages"):
         if msg_key in out:
             out[msg_key] = _normalize_message_list(out[msg_key])
@@ -146,17 +133,6 @@ class _NormalizedSpanProxy:
     def attributes(self) -> Mapping[str, Any]:
         return self._attributes
 
-    def to_json(self, indent: int | None = 4) -> str:
-        payload = json.loads(self._span.to_json(indent=None))
-        payload["attributes"] = dict(self._attributes.items())
-        return json.dumps(payload, ensure_ascii=False, indent=indent, default=str)
-
-    def __deepcopy__(self, memo: dict[int, Any]) -> _NormalizedSpanProxy:
-        return _NormalizedSpanProxy(
-            copy.deepcopy(self._span, memo),
-            copy.deepcopy(dict(self._attributes.items()), memo),
-        )
-
     def __getattr__(self, item: str) -> Any:
         return getattr(self._span, item)
 
@@ -174,8 +150,8 @@ class BkGenAiSpanExporter(SpanExporter):
                 attrs = span.attributes
                 if not attrs or _TARGET_NORMALIZE_KEYS.isdisjoint(attrs):
                     out_spans.append(span)
-                    continue
-                out_spans.append(_NormalizedSpanProxy(span, normalize_attributes(attrs)))
+                else:
+                    out_spans.append(_NormalizedSpanProxy(span, normalize_attributes(attrs)))
             except Exception as exc:
                 logger.debug("Span attribute normalization failed; forwarding original span: %s", exc)
                 out_spans.append(span)

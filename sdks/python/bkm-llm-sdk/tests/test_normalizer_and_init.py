@@ -64,7 +64,7 @@ def test_normalize_attributes_maps_loongsuite_to_bk_standard() -> None:
 def test_init_defaults_disabled_and_native_otel_env(monkeypatch) -> None:
     # enabled=False skips initialization completely
     assert bkm_llm_sdk.init(enabled=False) == []
-    assert sdk_mod._TRACES.provider is None
+    assert sdk_mod._TRACER_PROVIDER is None
 
     # HTTP path helper
     assert _append_http_traces_path("http://127.0.0.1:4318?token=x") == "http://127.0.0.1:4318/v1/traces?token=x"

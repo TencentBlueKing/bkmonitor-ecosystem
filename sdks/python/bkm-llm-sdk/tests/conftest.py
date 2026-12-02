@@ -13,8 +13,7 @@ from bkm_llm_sdk import sdk as sdk_mod
 def reset_otel_tracer_provider() -> None:
     yield
     bkm_llm_sdk.shutdown()
-    for sig in (sdk_mod._TRACES, sdk_mod._METRICS):
-        sig.shutdown_providers.clear()
+    sdk_mod._SHUTDOWN_TRACER_PROVIDER = None
     trace._TRACER_PROVIDER = None
     trace._TRACER_PROVIDER_SET_ONCE._done = False
     metrics._internal._METER_PROVIDER = None

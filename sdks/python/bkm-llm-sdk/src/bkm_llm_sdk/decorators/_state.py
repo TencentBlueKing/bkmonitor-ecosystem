@@ -1,9 +1,8 @@
-"""Runtime configuration, safe primitive helpers, and per-span tracking state."""
+"""Runtime configuration, primitive helpers, and per-span annotation tracking."""
 
 from __future__ import annotations
 
 import json
-import logging
 import os
 import threading
 import uuid
@@ -14,11 +13,9 @@ from types import MappingProxyType
 from typing import Any
 
 from opentelemetry import context
-from opentelemetry.trace import Span, Status, StatusCode
+from opentelemetry.trace import Span
 from opentelemetry.util.genai.types import ContentCapturingMode
 from opentelemetry.util.genai.utils import get_content_capturing_mode
-
-logger = logging.getLogger("bkm_llm_sdk.decorators")
 
 _TRACER_NAME = "bkm_llm_sdk.decorators"
 _CONTEXT_ATTRIBUTES_KEY = context.create_key("bkmonitor.llm.context_attributes")
@@ -37,8 +34,7 @@ def _merge_context_attributes(ctx: Any, attrs: Mapping[str, Any]) -> Any:
     if not attrs:
         return ctx
     prev = context.get_value(_CONTEXT_ATTRIBUTES_KEY, context=ctx)
-    merged = dict(prev) if isinstance(prev, Mapping) else {}
-    merged.update(attrs)
+    merged = {**(prev if isinstance(prev, Mapping) else {}), **attrs}
     return context.set_value(_CONTEXT_ATTRIBUTES_KEY, MappingProxyType(merged), context=ctx)
 
 
@@ -61,8 +57,7 @@ def _max_stream_capture_chars() -> int:
 def _should_capture_content() -> bool:
     if _RUNTIME_CAPTURE_CONTENT is not None:
         return _RUNTIME_CAPTURE_CONTENT
-    otel_flag = os.environ.get("OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT")
-    if otel_flag is None or not otel_flag.strip():
+    if not (os.environ.get("OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT") or "").strip():
         return True
     try:
         return get_content_capturing_mode() in (ContentCapturingMode.SPAN_ONLY, ContentCapturingMode.SPAN_AND_EVENT)
@@ -71,13 +66,12 @@ def _should_capture_content() -> bool:
 
 
 def _mark_annotated_fields(span: Span, *fields: str) -> None:
-    if not fields:
-        return
-    with _ANNOTATED_LOCK:
-        try:
-            _ANNOTATED_FIELDS.setdefault(span, set()).update(fields)
-        except TypeError:
-            pass
+    if fields:
+        with _ANNOTATED_LOCK:
+            try:
+                _ANNOTATED_FIELDS.setdefault(span, set()).update(fields)
+            except TypeError:
+                pass
 
 
 def _consume_annotated_fields(span: Span) -> set[str]:
@@ -88,22 +82,15 @@ def _consume_annotated_fields(span: Span) -> set[str]:
             return set()
 
 
-def _safe_str(value: Any) -> str:
-    try:
-        return str(value)
-    except Exception:
-        return f"<{type(value).__name__}>"
-
-
 def _safe_json(obj: Any) -> str:
     try:
-        return json.dumps(obj, ensure_ascii=False, default=_safe_str)
+        return json.dumps(obj, ensure_ascii=False, default=str)
     except Exception:
-        return _safe_str(obj)
+        return str(obj)
 
 
 def _safe_int(value: Any) -> int | None:
-    if isinstance(value, bool) or value is None:
+    if value is None or isinstance(value, bool):
         return None
     if isinstance(value, int):
         return value
@@ -118,46 +105,13 @@ def _enum_or_str(value: Any) -> str | None:
         return None
     if isinstance(value, Enum):
         value = value.value
-    return (value if isinstance(value, str) else _safe_str(value)) or None
+    return (value if isinstance(value, str) else str(value)) or None
 
 
-def _extract_attr(obj: Any, key: str, default: Any = None) -> Any:
+def _get_field(obj: Any, key: str, default: Any = None) -> Any:
     if obj is None:
         return default
-    if isinstance(obj, Mapping):
-        return obj.get(key, default)
-    try:
-        return getattr(obj, key, default)
-    except Exception:
-        return default
-
-
-def _safe_detach(token: object | None) -> None:
-    if token is not None:
-        try:
-            context.detach(token)  # type: ignore[arg-type]
-        except Exception as exc:
-            logger.debug("Failed to detach span context: %s", exc)
-
-
-def _safe_end_span(span: Span | None) -> None:
-    if span is not None:
-        try:
-            span.end()
-        except Exception as exc:
-            logger.debug("Failed to end span: %s", exc)
-
-
-def _safe_record_error(span: Span, exc: BaseException) -> None:
-    try:
-        if not span.is_recording():
-            return
-        if isinstance(exc, Exception):
-            span.record_exception(exc)
-        span.set_status(Status(StatusCode.ERROR, _safe_str(exc)))
-        span.set_attribute("error.type", type(exc).__qualname__)
-    except Exception as err:
-        logger.debug("Failed to record error on span: %s", err)
+    return obj.get(key, default) if isinstance(obj, Mapping) else getattr(obj, key, default)
 
 
 def _clean_identity_str(value: IdentityValue) -> str | None:
@@ -165,9 +119,7 @@ def _clean_identity_str(value: IdentityValue) -> str | None:
         return None
     if isinstance(value, str):
         return value.strip() or None
-    if isinstance(value, (int, uuid.UUID)):
-        return str(value)
-    return None
+    return str(value) if isinstance(value, (int, uuid.UUID)) else None
 
 
 def _sanitize_context_attributes(attributes: Mapping[str, Any] | None) -> dict[str, Any]:
@@ -183,9 +135,9 @@ def _sanitize_context_attributes(attributes: Mapping[str, Any] | None) -> dict[s
         if isinstance(raw_val, (bool, int, float, str)):
             clean[key] = raw_val
         elif isinstance(raw_val, Mapping):
-            clean[key] = json.dumps(raw_val, ensure_ascii=False, separators=(",", ":"), default=_safe_str)
+            clean[key] = json.dumps(raw_val, ensure_ascii=False, separators=(",", ":"), default=str)
         elif isinstance(raw_val, (list, tuple)):
             clean[key] = tuple(raw_val) if all(isinstance(x, (bool, int, float, str)) for x in raw_val) else _safe_json(raw_val)
         else:
-            clean[key] = _safe_str(raw_val)
+            clean[key] = str(raw_val)
     return clean

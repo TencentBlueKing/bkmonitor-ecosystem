@@ -6,7 +6,6 @@ import asyncio
 import gc
 import json
 import time
-from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -169,69 +168,35 @@ def test_llm_kwargs_model_and_annotate_override() -> None:
     assert out_msgs[0]["parts"][0]["content"] == "custom-override"
 
 
-def test_streaming_yield_openai_and_sse_chunks() -> None:
+def test_streaming_yield_text_chunks_and_ttft() -> None:
     mem = _init_mem()
     try:
-        chunks = [
-            SimpleNamespace(
-                id="cmpl-s1",
-                model="gpt-4o-mini",
-                choices=[
-                    SimpleNamespace(
-                        finish_reason=None,
-                        delta=SimpleNamespace(content=None, reasoning_content="Think.", tool_calls=None),
-                    )
-                ],
-                usage=None,
-            ),
-            SimpleNamespace(
-                id="cmpl-s1",
-                model="gpt-4o-mini",
-                choices=[
-                    SimpleNamespace(
-                        finish_reason="stop",
-                        delta=SimpleNamespace(content="Hello!", reasoning_content=None, tool_calls=None),
-                    )
-                ],
-                usage=SimpleNamespace(prompt_tokens=10, completion_tokens=5),
-            ),
-        ]
 
         @llm(model="gpt-4o-mini", provider="openai")
         def sync_stream(messages: list[dict[str, str]]):
-            yield from chunks
+            yield "Hel"
+            yield "lo!"
 
         @llm(model="gpt-4o-mini", provider="openai")
-        async def async_sse_stream(messages: list[dict[str, str]]):
-            yield 'data:{"id":"cmpl-s2","model":"gpt-4o-mini","choices":[{"delta":{"reasoning_content":"Think."}}]}\n\n'
-            yield (
-                'data: {"id":"cmpl-s2","model":"gpt-4o-mini","choices":[{"finish_reason":"stop",'
-                '"delta":{"content":"Hello!"}}],"usage":{"prompt_tokens":10,"completion_tokens":5}}\n\n'
-            )
-            yield "data: [DONE]\n\n"
+        async def async_stream(messages: list[dict[str, str]]):
+            yield "Hel"
+            yield "lo!"
 
-        assert len(list(sync_stream([{"role": "user", "content": "hi"}]))) == 2
+        assert "".join(sync_stream([{"role": "user", "content": "hi"}])) == "Hello!"
 
-        async def _run_async() -> None:
-            got = [c async for c in async_sse_stream([{"role": "user", "content": "hi"}])]
-            assert len(got) == 3
+        async def _run_async() -> str:
+            return "".join([c async for c in async_stream([{"role": "user", "content": "hi"}])])
 
-        asyncio.run(_run_async())
+        assert asyncio.run(_run_async()) == "Hello!"
     finally:
         bkm_llm_sdk.shutdown()
 
     spans = mem.get_finished_spans()
     assert len(spans) == 2
     for sp in spans:
-        assert sp.attributes["gen_ai.usage.input_tokens"] == 10
-        assert sp.attributes["gen_ai.usage.output_tokens"] == 5
-        assert list(sp.attributes["gen_ai.response.finish_reasons"]) == ["stop"]
         assert "gen_ai.response.time_to_first_chunk" in sp.attributes
         out_msgs = json.loads(sp.attributes["gen_ai.output.messages"])
-        assert out_msgs[0]["parts"] == [
-            {"type": "reasoning", "content": "Think."},
-            {"type": "text", "content": "Hello!"},
-        ]
+        assert out_msgs[0]["parts"] == [{"type": "text", "content": "Hello!"}]
 
 
 def test_sync_and_async_yield_generators_and_close_error() -> None:
@@ -496,43 +461,8 @@ def test_p1_response_model_backfill_streaming_tool_calls_and_callable_instance(m
         def emb_resp_only_model(text: str) -> dict[str, object]:
             return {"model": "text-embedding-3-large", "usage": {"prompt_tokens": 7}}
 
-        @llm(model="gpt-4o-mini", provider="openai")
-        def stream_tool_call(messages: list[dict[str, str]]):
-            yield from [
-                {
-                    "id": "tc-stream-1",
-                    "model": "gpt-4o-mini",
-                    "choices": [
-                        {
-                            "finish_reason": None,
-                            "delta": {
-                                "tool_calls": [
-                                    {"index": 0, "id": "call_9", "function": {"name": "get_weather", "arguments": '{"city":'}}
-                                ]
-                            },
-                        }
-                    ],
-                },
-                {
-                    "id": "tc-stream-1",
-                    "model": "gpt-4o-mini",
-                    "choices": [
-                        {
-                            "finish_reason": "tool_calls",
-                            "delta": {"tool_calls": [{"index": 0, "function": {"arguments": '"SZ"}'}}]},
-                        }
-                    ],
-                    "usage": {
-                        "prompt_tokens": 9,
-                        "completion_tokens": 4,
-                        "completion_tokens_details": {"reasoning_tokens": 2},
-                    },
-                },
-            ]
-
         llm_resp_only_model([{"role": "user", "content": "hi"}])
         emb_resp_only_model("hello")
-        assert len(list(stream_tool_call([{"role": "user", "content": "sz"}]))) == 2
     finally:
         bkm_llm_sdk.shutdown()
 
@@ -542,7 +472,3 @@ def test_p1_response_model_backfill_streaming_tool_calls_and_callable_instance(m
     assert spans[1].name == "embeddings text-embedding-3-large"
     assert spans[1].attributes["gen_ai.request.model"] == "text-embedding-3-large"
     assert spans[1].attributes["gen_ai.response.model"] == "text-embedding-3-large"
-    assert spans[2].attributes["gen_ai.usage.reasoning.output_tokens"] == 2
-    tc_out = json.loads(spans[2].attributes["gen_ai.output.messages"])
-    assert tc_out[0]["parts"][0]["name"] == "get_weather"
-    assert tc_out[0]["parts"][0]["arguments"] == {"city": "SZ"}
