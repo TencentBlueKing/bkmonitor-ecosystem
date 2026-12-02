@@ -1,3 +1,11 @@
+# Tencent is pleased to support the open source community by making 蓝鲸智云 - 监控平台 (BlueKing - Monitor) available.
+# Copyright (C) 2017-2025 Tencent. All rights reserved.
+# Licensed under the MIT License (the "License"); you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at http://opensource.org/licenses/MIT
+# Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on
+# an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the
+# specific language governing permissions and limitations under the License.
+
 """Decorator wrapper engine delegating GenAI lifecycle to LoongSuite ExtendedTelemetryHandler."""
 
 from __future__ import annotations
@@ -155,14 +163,20 @@ def _make_decorator(
 
     def decorator(func: Callable[P, R]) -> Callable[P, R]:
         target_name = str(name or getattr(func, "__name__", type(func).__name__))
-        default_span_name = f"{operation} {model or target_name}" if operation in {"chat", "embeddings"} else f"{operation} {target_name}"
+        default_span_name = (
+            f"{operation} {model or target_name}"
+            if operation in {"chat", "embeddings"}
+            else f"{operation} {target_name}"
+        )
 
         try:
             parsed_sig = inspect.signature(func)
             sig: inspect.Signature | None = parsed_sig
             first = next(iter(parsed_sig.parameters.values()), None)
             strip_param = first.name if (first is not None and first.name in {"self", "cls"}) else None
-            var_pos = next((p.name for p in parsed_sig.parameters.values() if p.kind == inspect.Parameter.VAR_POSITIONAL), None)
+            var_pos = next(
+                (p.name for p in parsed_sig.parameters.values() if p.kind == inspect.Parameter.VAR_POSITIONAL), None
+            )
         except Exception:
             sig, strip_param, var_pos = None, None, "args"
 
@@ -203,7 +217,9 @@ def _make_decorator(
 
                 if operation == "invoke_agent":
                     handler = _get_handler()
-                    in_msgs, sys_parts = _to_input_messages(_select_agent_input(bound, var_pos_param=var_pos)) if capture else ([], [])
+                    in_msgs, sys_parts = (
+                        _to_input_messages(_select_agent_input(bound, var_pos_param=var_pos)) if capture else ([], [])
+                    )
                     inv_ag = InvokeAgentInvocation(
                         provider=provider or "",
                         agent_name=target_name,
@@ -229,12 +245,18 @@ def _make_decorator(
                 if operation == "embeddings":
                     handler = _get_handler()
                     explicit_model = model or (str(bound.get("model")) if bound.get("model") else None)
-                    inv_emb = EmbeddingInvocation(request_model=explicit_model or target_name, provider=provider, attributes=extra_attrs)
+                    inv_emb = EmbeddingInvocation(
+                        request_model=explicit_model or target_name, provider=provider, attributes=extra_attrs
+                    )
                     handler.start_embedding(inv_emb, context=parent_ctx)
                     return handler, inv_emb, inv_emb.span, context.get_current(), None, not bool(explicit_model)
 
                 # Generic span for invoke_workflow (@chain) and task (@task)
-                raw_in = (_select_agent_input(bound, var_pos_param=var_pos) if operation == "invoke_workflow" else bound) if capture else None
+                raw_in = (
+                    (_select_agent_input(bound, var_pos_param=var_pos) if operation == "invoke_workflow" else bound)
+                    if capture
+                    else None
+                )
                 in_msg_json = _format_parts_messages("user", raw_in) if raw_in is not None else None
                 span = trace.get_tracer(_TRACER_NAME).start_span(default_span_name, context=parent_ctx)
                 ctx_with_span = trace.set_span_in_context(span, parent_ctx)
@@ -269,7 +291,12 @@ def _make_decorator(
                     _clear_annotated_inputs(inv, annotated)
                     skip_out = "output" in annotated
                     if operation == "chat":
-                        _populate_llm_output(inv, result, capture_content=(capture and not skip_out), backfill_request_model=backfill_model)
+                        _populate_llm_output(
+                            inv,
+                            result,
+                            capture_content=(capture and not skip_out),
+                            backfill_request_model=backfill_model,
+                        )
                         handler.stop_llm(inv)
                     elif operation == "invoke_agent":
                         if capture and not skip_out and result is not None:
@@ -287,7 +314,9 @@ def _make_decorator(
                         if span.is_recording():
                             annotated = _consume_annotated_fields(span)
                             if _state._should_capture_content() and result is not None and "output" not in annotated:
-                                span.set_attribute("gen_ai.output.messages", _format_parts_messages("assistant", result))
+                                span.set_attribute(
+                                    "gen_ai.output.messages", _format_parts_messages("assistant", result)
+                                )
                     finally:
                         _detach(tok)
                         span.end()
@@ -302,7 +331,11 @@ def _make_decorator(
             return result
 
         def _finish_err(
-            handler: ExtendedTelemetryHandler | None, inv: Any, span: Span | None, tok: object | None, exc: BaseException
+            handler: ExtendedTelemetryHandler | None,
+            inv: Any,
+            span: Span | None,
+            tok: object | None,
+            exc: BaseException,
         ) -> None:
             try:
                 annotated = _consume_annotated_fields(span) if span is not None else set()
@@ -336,7 +369,9 @@ def _make_decorator(
                     except Exception:
                         pass
 
-        def _detach_gen_start(handler: ExtendedTelemetryHandler | None, inv: Any, tok: object | None) -> tuple[bool, int]:
+        def _detach_gen_start(
+            handler: ExtendedTelemetryHandler | None, inv: Any, tok: object | None
+        ) -> tuple[bool, int]:
             if handler is not None and inv is not None:
                 if operation == "chat":
                     handler.detach_llm_context(inv)
@@ -350,7 +385,13 @@ def _make_decorator(
 
         def _capture_chunk(inv: Any, chunk: Any, capture: bool, chunks: list[Any], chars: int, max_chars: int) -> int:
             try:
-                if operation == "chat" and inv is not None and inv.monotonic_first_token_s is None and chunk is not None and chunk != "":
+                if (
+                    operation == "chat"
+                    and inv is not None
+                    and inv.monotonic_first_token_s is None
+                    and chunk is not None
+                    and chunk != ""
+                ):
                     inv.monotonic_first_token_s = timeit.default_timer()
                 if not capture or chars >= max_chars:
                     return chars
@@ -380,7 +421,9 @@ def _make_decorator(
             if err is not None:
                 _finish_err(handler, inv, span, None, err)
                 return
-            final_val: Any = ("".join(chunks) if chunks and all(isinstance(c, str) for c in chunks) else chunks) if capture else None
+            final_val: Any = (
+                ("".join(chunks) if chunks and all(isinstance(c, str) for c in chunks) else chunks) if capture else None
+            )
             _finish_ok(handler, inv, span, None, final_val, backfill_model=backfill_model)
 
         if inspect.isasyncgenfunction(func):

@@ -1,3 +1,11 @@
+# Tencent is pleased to support the open source community by making 蓝鲸智云 - 监控平台 (BlueKing - Monitor) available.
+# Copyright (C) 2017-2025 Tencent. All rights reserved.
+# Licensed under the MIT License (the "License"); you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at http://opensource.org/licenses/MIT
+# Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on
+# an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the
+# specific language governing permissions and limitations under the License.
+
 """OTLP HTTP/Protobuf signal exporter builders delegating standard env vars to OTel SDK."""
 
 from __future__ import annotations
@@ -22,13 +30,19 @@ def _clean_str(value: str | None) -> str | None:
 
 def _parse_headers(raw: Mapping[str, str] | str | None) -> list[tuple[str, str]]:
     if isinstance(raw, str):
-        return [(k.strip(), v) for k, v in parse_env_headers(raw, liberal=True).items() if k.strip()] if _clean_str(raw) else []
+        return (
+            [(k.strip(), v) for k, v in parse_env_headers(raw, liberal=True).items() if k.strip()]
+            if _clean_str(raw)
+            else []
+        )
     if isinstance(raw, Mapping):
         return [(str(k).strip(), str(v)) for k, v in raw.items() if str(k).strip()]
     return []
 
 
-def _resolve_headers(api_key: str | None, headers: Mapping[str, str] | str | None, *, signal: str = "TRACES") -> dict[str, str] | None:
+def _resolve_headers(
+    api_key: str | None, headers: Mapping[str, str] | str | None, *, signal: str = "TRACES"
+) -> dict[str, str] | None:
     """Merge explicit api_key/headers with standard OTEL_EXPORTER_OTLP*_HEADERS; returns None if neither is set."""
     cleaned_key = _clean_str(api_key)
     explicit = _parse_headers(headers)
@@ -80,9 +94,13 @@ def _build_otlp_signal_exporter(
     return exporter_cls(**kwargs)
 
 
-def _build_otlp_exporter(endpoint: str | None, api_key: str | None, headers: Mapping[str, str] | str | None = None) -> SpanExporter:
+def _build_otlp_exporter(
+    endpoint: str | None, api_key: str | None, headers: Mapping[str, str] | str | None = None
+) -> SpanExporter:
     return _build_otlp_signal_exporter(OTLPSpanExporter, "TRACES", "/v1/traces", endpoint, api_key, headers)
 
 
-def _build_otlp_metric_exporter(endpoint: str | None, api_key: str | None, headers: Mapping[str, str] | str | None = None) -> MetricExporter:
+def _build_otlp_metric_exporter(
+    endpoint: str | None, api_key: str | None, headers: Mapping[str, str] | str | None = None
+) -> MetricExporter:
     return _build_otlp_signal_exporter(OTLPMetricExporter, "METRICS", "/v1/metrics", endpoint, api_key, headers)

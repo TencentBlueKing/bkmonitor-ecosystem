@@ -1,3 +1,11 @@
+# Tencent is pleased to support the open source community by making 蓝鲸智云 - 监控平台 (BlueKing - Monitor) available.
+# Copyright (C) 2017-2025 Tencent. All rights reserved.
+# Licensed under the MIT License (the "License"); you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at http://opensource.org/licenses/MIT
+# Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on
+# an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the
+# specific language governing permissions and limitations under the License.
+
 """Runtime configuration, primitive helpers, and per-span annotation tracking."""
 
 from __future__ import annotations
@@ -150,7 +158,11 @@ def _sanitize_context_attributes(attributes: Mapping[str, Any] | None) -> dict[s
             elif isinstance(raw_val, Mapping):
                 clean[key] = json.dumps(raw_val, ensure_ascii=False, separators=(",", ":"), default=_safe_str)
             elif isinstance(raw_val, (list, tuple)):
-                clean[key] = tuple(raw_val) if all(isinstance(x, (bool, int, float, str)) for x in raw_val) else _safe_json(raw_val)
+                clean[key] = (
+                    tuple(raw_val)
+                    if all(isinstance(x, (bool, int, float, str)) for x in raw_val)
+                    else _safe_json(raw_val)
+                )
             else:
                 clean[key] = _safe_str(raw_val)
         except Exception:

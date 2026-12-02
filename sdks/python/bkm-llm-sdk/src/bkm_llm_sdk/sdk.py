@@ -73,7 +73,9 @@ def _configure_default_env(capture_content: bool | None) -> None:
         pass
 
     if capture_content is not None:
-        os.environ["OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT"] = "SPAN_ONLY" if capture_content else "NO_CONTENT"
+        os.environ["OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT"] = (
+            "SPAN_ONLY" if capture_content else "NO_CONTENT"
+        )
     elif not _clean_str(os.environ.get("OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT")):
         os.environ["OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT"] = "SPAN_ONLY"
 
@@ -213,7 +215,9 @@ def init(
 
         _decorators._set_runtime_config(
             capture_content=capture_content,
-            max_capture_chars=max_content_length if (max_content_length is not None and max_content_length > 0) else None,
+            max_capture_chars=max_content_length
+            if (max_content_length is not None and max_content_length > 0)
+            else None,
         )
 
         if not _ATEXIT_REGISTERED:

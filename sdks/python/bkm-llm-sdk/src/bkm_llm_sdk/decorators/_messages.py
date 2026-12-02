@@ -1,3 +1,11 @@
+# Tencent is pleased to support the open source community by making 蓝鲸智云 - 监控平台 (BlueKing - Monitor) available.
+# Copyright (C) 2017-2025 Tencent. All rights reserved.
+# Licensed under the MIT License (the "License"); you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at http://opensource.org/licenses/MIT
+# Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on
+# an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the
+# specific language governing permissions and limitations under the License.
+
 """OpenAI-compatible & generic message/usage conversion into LoongSuite GenAI types."""
 
 from __future__ import annotations
@@ -85,7 +93,11 @@ def _parse_tool_calls(raw_calls: Any) -> list[ToolCall]:
         raw_args = _get_field(fn, "arguments") if fn is not None else _get_field(tc, "arguments")
         if raw_args is None:
             raw_args = _get_field(tc, "args")
-        calls.append(ToolCall(name=name, arguments=_json_safe(_parse_json_or_raw(raw_args)), id=_enum_or_str(_get_field(tc, "id"))))
+        calls.append(
+            ToolCall(
+                name=name, arguments=_json_safe(_parse_json_or_raw(raw_args)), id=_enum_or_str(_get_field(tc, "id"))
+            )
+        )
     return calls
 
 
@@ -108,7 +120,9 @@ def _to_input_messages(raw: Any) -> tuple[list[InputMessage], list[MessagePart]]
                 continue
             if role == "tool":
                 call_id = _enum_or_str(_get_field(msg, "tool_call_id") or _get_field(msg, "id"))
-                messages.append(InputMessage(role="tool", parts=[ToolCallResponse(response=_json_safe(content), id=call_id)]))
+                messages.append(
+                    InputMessage(role="tool", parts=[ToolCallResponse(response=_json_safe(content), id=call_id)])
+                )
                 continue
             parts = _extract_content_parts(content)
             reasoning = _get_field(msg, "reasoning_content")
@@ -135,7 +149,9 @@ def _format_parts_messages(role: str, value: Any) -> str:
     return _safe_json([{"role": role, "parts": [{"type": "text", "content": content}]}])
 
 
-def _bind_args(sig: inspect.Signature | None, strip_param: str | None, args: tuple[Any, ...], kwargs: dict[str, Any]) -> dict[str, Any]:
+def _bind_args(
+    sig: inspect.Signature | None, strip_param: str | None, args: tuple[Any, ...], kwargs: dict[str, Any]
+) -> dict[str, Any]:
     if sig is None:
         return {"args": args, **kwargs}
     try:
