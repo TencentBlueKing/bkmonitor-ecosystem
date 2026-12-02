@@ -200,10 +200,13 @@ def _build_spec(
     target_name = str(name or getattr(func, "__name__", type(func).__name__))
     span_suffix = model or target_name if operation in {"chat", "embeddings"} else target_name
     try:
-        sig: inspect.Signature | None = inspect.signature(func)
-        first = next(iter(sig.parameters.values()), None)
+        parsed_sig = inspect.signature(func)
+        sig: inspect.Signature | None = parsed_sig
+        first = next(iter(parsed_sig.parameters.values()), None)
         strip_param = first.name if (first is not None and first.name in {"self", "cls"}) else None
-        var_pos = next((p.name for p in sig.parameters.values() if p.kind == inspect.Parameter.VAR_POSITIONAL), None)
+        var_pos = next(
+            (p.name for p in parsed_sig.parameters.values() if p.kind == inspect.Parameter.VAR_POSITIONAL), None
+        )
     except Exception:
         sig, strip_param, var_pos = None, None, "args"
     tool_id_params = (
@@ -456,14 +459,12 @@ def _finalize_gen(
     _finish_ok(spec, state, final_val)
 
 
-def _wrap_async_gen(func: Callable[P, R], spec: _CallSpec) -> Callable[P, R]:
-    raw_func: Any = func
-
+def _wrap_async_gen(func: Callable[..., Any], spec: _CallSpec) -> Any:
     @functools.wraps(func)
-    async def async_gen_wrapper(*args: P.args, **kwargs: P.kwargs) -> AsyncIterator[Any]:
+    async def async_gen_wrapper(*args: Any, **kwargs: Any) -> AsyncIterator[Any]:
         state = _start_call(spec, args, kwargs)
         if state is None:
-            async for item in raw_func(*args, **kwargs):
+            async for item in func(*args, **kwargs):
                 yield item
             return
         capture, max_chars = _detach_gen_start(spec, state)
@@ -472,7 +473,7 @@ def _wrap_async_gen(func: Callable[P, R], spec: _CallSpec) -> Callable[P, R]:
         try:
             step_tok = context.attach(state.ctx)
             try:
-                it = raw_func(*args, **kwargs)
+                it = func(*args, **kwargs)
             finally:
                 _detach(step_tok)
             while True:
@@ -502,17 +503,15 @@ def _wrap_async_gen(func: Callable[P, R], spec: _CallSpec) -> Callable[P, R]:
         finally:
             _finalize_gen(spec, state, err, capture, chunks)
 
-    return async_gen_wrapper  # type: ignore[return-value]
+    return async_gen_wrapper
 
 
-def _wrap_sync_gen(func: Callable[P, R], spec: _CallSpec) -> Callable[P, R]:
-    raw_func: Any = func
-
+def _wrap_sync_gen(func: Callable[..., Any], spec: _CallSpec) -> Any:
     @functools.wraps(func)
-    def sync_gen_wrapper(*args: P.args, **kwargs: P.kwargs) -> Iterator[Any]:
+    def sync_gen_wrapper(*args: Any, **kwargs: Any) -> Iterator[Any]:
         state = _start_call(spec, args, kwargs)
         if state is None:
-            yield from raw_func(*args, **kwargs)
+            yield from func(*args, **kwargs)
             return
         capture, max_chars = _detach_gen_start(spec, state)
         chunks: list[Any] = []
@@ -520,7 +519,7 @@ def _wrap_sync_gen(func: Callable[P, R], spec: _CallSpec) -> Callable[P, R]:
         try:
             step_tok = context.attach(state.ctx)
             try:
-                it = raw_func(*args, **kwargs)
+                it = func(*args, **kwargs)
             finally:
                 _detach(step_tok)
             while True:
@@ -550,25 +549,23 @@ def _wrap_sync_gen(func: Callable[P, R], spec: _CallSpec) -> Callable[P, R]:
         finally:
             _finalize_gen(spec, state, err, capture, chunks)
 
-    return sync_gen_wrapper  # type: ignore[return-value]
+    return sync_gen_wrapper
 
 
-def _wrap_async(func: Callable[P, R], spec: _CallSpec) -> Callable[P, R]:
-    raw_func: Any = func
-
+def _wrap_async(func: Callable[..., Any], spec: _CallSpec) -> Any:
     @functools.wraps(func)
-    async def async_wrapper(*args: P.args, **kwargs: P.kwargs) -> Any:
+    async def async_wrapper(*args: Any, **kwargs: Any) -> Any:
         state = _start_call(spec, args, kwargs)
         if state is None:
-            return await raw_func(*args, **kwargs)
+            return await func(*args, **kwargs)
         try:
-            result = await raw_func(*args, **kwargs)
+            result = await func(*args, **kwargs)
         except BaseException as exc:
             _finish_err(spec, state, exc)
             raise
         return _finish_ok(spec, state, result)
 
-    return async_wrapper  # type: ignore[return-value]
+    return async_wrapper
 
 
 def _wrap_sync(func: Callable[P, R], spec: _CallSpec) -> Callable[P, R]:
