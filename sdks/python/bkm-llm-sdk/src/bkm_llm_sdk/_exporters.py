@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from collections.abc import Mapping
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
@@ -12,10 +13,48 @@ from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExport
 from opentelemetry.sdk._logs.export import LogRecordExporter
 from opentelemetry.sdk.metrics.export import MetricExporter
 from opentelemetry.sdk.trace.export import SpanExporter
-
-from ._env import _clean_str, _resolve_headers
+from opentelemetry.util.re import parse_env_headers
 
 _KNOWN_HTTP_SIGNAL_SUFFIXES = ("/v1/traces", "/v1/metrics", "/v1/logs")
+
+
+def _clean_str(value: str | None) -> str | None:
+    return value.strip() or None if value is not None else None
+
+
+def _parse_header_pairs(raw: Mapping[str, str] | str | None) -> list[tuple[str, str]]:
+    if isinstance(raw, str):
+        return [(k.strip(), v) for k, v in parse_env_headers(raw, liberal=True).items() if k.strip()] if _clean_str(raw) else []
+    if isinstance(raw, Mapping):
+        return [(str(k).strip(), str(v)) for k, v in raw.items() if str(k).strip()]
+    return []
+
+
+def _resolve_headers(
+    api_key: str | None,
+    headers: Mapping[str, str] | str | None,
+    *,
+    signal: str = "TRACES",
+) -> dict[str, str] | None:
+    """Merge explicit api_key/headers with standard OTEL_EXPORTER_OTLP*_HEADERS; returns None if neither is set."""
+    cleaned_key = _clean_str(api_key)
+    explicit_pairs = _parse_header_pairs(headers)
+    if not cleaned_key and not explicit_pairs:
+        return None
+
+    by_lower: dict[str, tuple[str, str]] = {}
+    for layer in (
+        _parse_header_pairs(os.environ.get("OTEL_EXPORTER_OTLP_HEADERS")),
+        _parse_header_pairs(os.environ.get(f"OTEL_EXPORTER_OTLP_{signal}_HEADERS")),
+        explicit_pairs,
+    ):
+        for k, v in layer:
+            by_lower[k.lower()] = (k, v)
+
+    if cleaned_key and not any(k.lower() == "x-bk-token" for k, _ in explicit_pairs):
+        by_lower["x-bk-token"] = ("x-bk-token", cleaned_key)
+
+    return dict(by_lower.values()) or None
 
 
 def _append_http_signal_path(endpoint: str, signal_path: str) -> str:

@@ -22,17 +22,11 @@ from opentelemetry.sdk.trace.export import BatchSpanProcessor, SpanExporter
 
 from . import decorators as _decorators
 from ._context import trace_context
-from ._env import (
-    _DEFAULT_MAX_ATTRIBUTE_LENGTH,
-    _build_resource,
-    _clean_str,
-    _configure_default_env,
-    _default_baggage_predicate,
-)
 from ._exporters import (
     _build_otlp_exporter,
     _build_otlp_log_exporter,
     _build_otlp_metric_exporter,
+    _clean_str,
 )
 from ._processors import (
     _ContextAttributesSpanProcessor,
@@ -54,6 +48,48 @@ from .normalizer import BkGenAiSpanExporter
 __all__ = ["init", "force_flush", "shutdown", "trace_context"]
 
 logger = logging.getLogger(__name__)
+_DEFAULT_MAX_ATTRIBUTE_LENGTH = 65536
+
+
+def _default_baggage_predicate(key: str) -> bool:
+    return isinstance(key, str) and (key.startswith("gen_ai.") or key in {"user.id", "session.id"})
+
+
+def _configure_default_env(capture_content: bool | None, *, enable_logs: bool = False) -> None:
+    """Set LoongSuite GenAI defaults without overriding user-provided standard OTEL_* env vars."""
+    tokens = [tok.strip() for tok in os.environ.get("OTEL_SEMCONV_STABILITY_OPT_IN", "").split(",") if tok.strip()]
+    if "gen_ai_latest_experimental" not in tokens:
+        tokens.append("gen_ai_latest_experimental")
+    os.environ["OTEL_SEMCONV_STABILITY_OPT_IN"] = ",".join(tokens)
+    try:
+        from opentelemetry.util.genai._configuration import is_experimental_mode
+
+        is_experimental_mode.cache_clear()
+    except Exception:
+        pass
+
+    if capture_content is not None:
+        os.environ["OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT"] = "SPAN_ONLY" if capture_content else "NO_CONTENT"
+    elif not _clean_str(os.environ.get("OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT")):
+        os.environ["OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT"] = "SPAN_ONLY"
+
+    os.environ.setdefault("OTEL_INSTRUMENTATION_GENAI_EMIT_EVENT", "false")
+    cur_logs = _clean_str(os.environ.get("OTEL_LOGS_EXPORTER"))
+    if enable_logs and (not cur_logs or cur_logs.lower() == "none"):
+        os.environ["OTEL_LOGS_EXPORTER"] = "otlp"
+    elif not enable_logs and not cur_logs:
+        os.environ["OTEL_LOGS_EXPORTER"] = "none"
+    os.environ.setdefault("OTEL_EXPORTER_OTLP_COMPRESSION", "gzip")
+
+
+def _build_resource(explicit_service_name: str | None) -> Resource:
+    if explicit_service_name:
+        return Resource.create({"service.name": explicit_service_name})
+    resource = Resource.create()
+    svc = _clean_str(str(resource.attributes.get("service.name") or ""))
+    if not svc or svc == "unknown_service" or svc.startswith("unknown_service:"):
+        return Resource.create({"service.name": "bkmonitor-llm-agent"})
+    return resource
 
 
 @dataclass

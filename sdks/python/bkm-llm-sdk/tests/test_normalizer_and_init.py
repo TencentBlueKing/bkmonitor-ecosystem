@@ -25,8 +25,7 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanE
 
 import bkm_llm_sdk
 from bkm_llm_sdk import sdk as sdk_mod
-from bkm_llm_sdk._env import _resolve_headers
-from bkm_llm_sdk._exporters import _append_http_traces_path
+from bkm_llm_sdk._exporters import _append_http_traces_path, _resolve_headers
 from bkm_llm_sdk._processors import _OtelInternalLogFilter
 from bkm_llm_sdk.normalizer import BkGenAiSpanExporter, normalize_attributes
 
