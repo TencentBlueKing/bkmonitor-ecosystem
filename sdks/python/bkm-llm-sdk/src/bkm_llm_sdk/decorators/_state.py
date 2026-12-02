@@ -8,7 +8,7 @@ import os
 import threading
 import uuid
 import weakref
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from enum import Enum
 from types import MappingProxyType
 from typing import Any
@@ -23,7 +23,6 @@ logger = logging.getLogger("bkm_llm_sdk.decorators")
 _TRACER_NAME = "bkm_llm_sdk.decorators"
 _CONTEXT_ATTRIBUTES_KEY = context.create_key("bkmonitor.llm.context_attributes")
 _DEFAULT_MAX_CAPTURE_CHARS = 65536
-_UNSET_STREAM_CAPTURE_CHARS = 1_048_576
 
 _ANNOTATED_LOCK = threading.Lock()
 _ANNOTATED_FIELDS: weakref.WeakKeyDictionary[Span, set[str]] = weakref.WeakKeyDictionary()
@@ -35,20 +34,15 @@ IdentityValue = str | int | uuid.UUID | None
 
 
 def _merge_context_attributes(ctx: Any, attrs: Mapping[str, Any]) -> Any:
-    """Return a new OTel context with ``attrs`` merged into ``_CONTEXT_ATTRIBUTES_KEY``."""
     if not attrs:
         return ctx
-    prev_attrs = context.get_value(_CONTEXT_ATTRIBUTES_KEY, context=ctx)
-    merged_attrs = dict(prev_attrs) if isinstance(prev_attrs, Mapping) else {}
-    merged_attrs.update(attrs)
-    return context.set_value(_CONTEXT_ATTRIBUTES_KEY, MappingProxyType(merged_attrs), context=ctx)
+    prev = context.get_value(_CONTEXT_ATTRIBUTES_KEY, context=ctx)
+    merged = dict(prev) if isinstance(prev, Mapping) else {}
+    merged.update(attrs)
+    return context.set_value(_CONTEXT_ATTRIBUTES_KEY, MappingProxyType(merged), context=ctx)
 
 
-def _set_runtime_config(
-    *,
-    capture_content: bool | None = None,
-    max_capture_chars: int | None = None,
-) -> None:
+def _set_runtime_config(*, capture_content: bool | None = None, max_capture_chars: int | None = None) -> None:
     global _RUNTIME_CAPTURE_CONTENT, _RUNTIME_MAX_CAPTURE_CHARS
     _RUNTIME_CAPTURE_CONTENT = capture_content
     _RUNTIME_MAX_CAPTURE_CHARS = max_capture_chars
@@ -61,24 +55,7 @@ def _reset_runtime_config() -> None:
 
 
 def _max_stream_capture_chars() -> int:
-    if _RUNTIME_MAX_CAPTURE_CHARS is not None:
-        return _RUNTIME_MAX_CAPTURE_CHARS
-    for env_key in (
-        "OTEL_SPAN_ATTRIBUTE_VALUE_LENGTH_LIMIT",
-        "OTEL_ATTRIBUTE_VALUE_LENGTH_LIMIT",
-    ):
-        raw = (os.environ.get(env_key) or "").strip()
-        if not raw:
-            continue
-        if raw.lower() == "unset":
-            return _UNSET_STREAM_CAPTURE_CHARS
-        try:
-            val = int(raw)
-            if val > 0:
-                return val
-        except ValueError:
-            continue
-    return _DEFAULT_MAX_CAPTURE_CHARS
+    return _RUNTIME_MAX_CAPTURE_CHARS if _RUNTIME_MAX_CAPTURE_CHARS is not None else _DEFAULT_MAX_CAPTURE_CHARS
 
 
 def _should_capture_content() -> bool:
@@ -88,10 +65,9 @@ def _should_capture_content() -> bool:
     if otel_flag is None or not otel_flag.strip():
         return True
     try:
-        mode = get_content_capturing_mode()
+        return get_content_capturing_mode() in (ContentCapturingMode.SPAN_ONLY, ContentCapturingMode.SPAN_AND_EVENT)
     except ValueError:
         return False
-    return mode in (ContentCapturingMode.SPAN_ONLY, ContentCapturingMode.SPAN_AND_EVENT)
 
 
 def _mark_annotated_fields(span: Span, *fields: str) -> None:
@@ -156,28 +132,20 @@ def _extract_attr(obj: Any, key: str, default: Any = None) -> Any:
         return default
 
 
-def _iter_seq(value: Any) -> list[Any]:
-    if value is None or isinstance(value, (str, bytes, bytearray, Mapping)):
-        return []
-    return list(value) if isinstance(value, Sequence) else []
-
-
 def _safe_detach(token: object | None) -> None:
-    if token is None:
-        return
-    try:
-        context.detach(token)  # type: ignore[arg-type]
-    except Exception as exc:
-        logger.debug("Failed to detach span context: %s", exc)
+    if token is not None:
+        try:
+            context.detach(token)  # type: ignore[arg-type]
+        except Exception as exc:
+            logger.debug("Failed to detach span context: %s", exc)
 
 
-def _safe_end_span(span: Span | None, *, end_time: int | None = None) -> None:
-    if span is None:
-        return
-    try:
-        span.end() if end_time is None else span.end(end_time=end_time)
-    except Exception as exc:
-        logger.debug("Failed to end span: %s", exc)
+def _safe_end_span(span: Span | None) -> None:
+    if span is not None:
+        try:
+            span.end()
+        except Exception as exc:
+            logger.debug("Failed to end span: %s", exc)
 
 
 def _safe_record_error(span: Span, exc: BaseException) -> None:
@@ -202,9 +170,7 @@ def _clean_identity_str(value: IdentityValue) -> str | None:
     return None
 
 
-def _sanitize_context_attributes(
-    attributes: Mapping[str, Any] | None,
-) -> dict[str, Any]:
+def _sanitize_context_attributes(attributes: Mapping[str, Any] | None) -> dict[str, Any]:
     if not isinstance(attributes, Mapping):
         return {}
     clean: dict[str, Any] = {}

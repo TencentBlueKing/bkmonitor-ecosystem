@@ -22,12 +22,13 @@ from opentelemetry.util.genai.types import Error, LLMInvocation
 from . import _state
 from ._messages import (
     _TOOL_CALL_ID_PARAMS,
-    _bind_precomputed,
+    _bind_args,
     _format_parts_messages,
-    _populate_embedding_invocation_output,
-    _populate_llm_invocation_input,
-    _populate_llm_invocation_output,
+    _populate_embedding_output,
+    _populate_llm_input,
+    _populate_llm_output,
     _select_agent_input,
+    _StreamAccumulator,
     _to_input_messages,
     _to_output_messages,
 )
@@ -36,7 +37,6 @@ from ._state import (
     IdentityValue,
     _clean_identity_str,
     _consume_annotated_fields,
-    _extract_attr,
     _mark_annotated_fields,
     _merge_context_attributes,
     _safe_detach,
@@ -44,13 +44,6 @@ from ._state import (
     _safe_json,
     _safe_record_error,
     _safe_str,
-)
-from ._streams import (
-    _AsyncLLMStreamProxy,
-    _DualLLMStreamProxy,
-    _is_llm_stream,
-    _StreamAccumulator,
-    _SyncLLMStreamProxy,
 )
 
 logger = logging.getLogger("bkm_llm_sdk.decorators")
@@ -66,22 +59,15 @@ _CACHED_HANDLER: ExtendedTelemetryHandler | None = None
 def _get_handler() -> ExtendedTelemetryHandler:
     """Return an ExtendedTelemetryHandler bound to the active global Tracer/Meter/Logger providers."""
     global _CACHED_PROVIDERS, _CACHED_HANDLER
-    tp = trace.get_tracer_provider()
-    mp = metrics.get_meter_provider()
-    lp = _logs.get_logger_provider()
+    providers = (trace.get_tracer_provider(), metrics.get_meter_provider(), _logs.get_logger_provider())
     with _HANDLER_LOCK:
-        if (
-            _CACHED_HANDLER is not None
-            and _CACHED_PROVIDERS is not None
-            and _CACHED_PROVIDERS[0] is tp
-            and _CACHED_PROVIDERS[1] is mp
-            and _CACHED_PROVIDERS[2] is lp
-        ):
+        if _CACHED_HANDLER is not None and _CACHED_PROVIDERS == providers:
             return _CACHED_HANDLER
-        handler = ExtendedTelemetryHandler(tracer_provider=tp, meter_provider=mp, logger_provider=lp)
-        _CACHED_PROVIDERS = (tp, mp, lp)
-        _CACHED_HANDLER = handler
-        return handler
+        _CACHED_HANDLER = ExtendedTelemetryHandler(
+            tracer_provider=providers[0], meter_provider=providers[1], logger_provider=providers[2]
+        )
+        _CACHED_PROVIDERS = providers
+        return _CACHED_HANDLER
 
 
 def annotate(
@@ -107,7 +93,6 @@ def annotate(
         if clean_uid is not None:
             target.set_attribute("user.id", clean_uid)
             marked.append("user_id")
-
         capture = _state._should_capture_content()
         if input_data is not None:
             marked.append("input")
@@ -119,15 +104,13 @@ def annotate(
                 target.set_attribute("gen_ai.output.messages", _format_parts_messages("assistant", output_data))
         if marked:
             _mark_annotated_fields(target, *marked)
-
         if isinstance(tags, Mapping):
             for k, v in tags.items():
-                if not isinstance(k, str) or not k or v is None:
-                    continue
-                try:
-                    target.set_attribute(k, v if isinstance(v, (bool, int, float, str)) else _safe_json(v))
-                except Exception as exc:
-                    logger.debug("annotate() skipped tag %r: %s", k, exc)
+                if isinstance(k, str) and k and v is not None:
+                    try:
+                        target.set_attribute(k, v if isinstance(v, (bool, int, float, str)) else _safe_json(v))
+                    except Exception as exc:
+                        logger.debug("annotate() skipped tag %r: %s", k, exc)
     except Exception as exc:
         logger.debug("annotate() failed open: %s", exc)
 
@@ -143,36 +126,6 @@ def _build_parent_context(clean_conversation_id: str | None, clean_user_id: str 
         parent_ctx = baggage.set_baggage("user.id", clean_user_id, context=parent_ctx)
         ctx_attrs["user.id"] = clean_user_id
     return _merge_context_attributes(parent_ctx, ctx_attrs) if ctx_attrs else parent_ctx
-
-
-def _wrap_llm_stream(
-    handler: ExtendedTelemetryHandler,
-    invocation: LLMInvocation,
-    result: Any,
-    *,
-    backfill_request_model: bool = False,
-) -> Any:
-    handler.detach_llm_context(invocation)
-    capture_stream = _state._should_capture_content()
-    acc = _StreamAccumulator(
-        handler,
-        invocation,
-        capture_content=capture_stream,
-        max_chars=_state._max_stream_capture_chars() if capture_stream else 0,
-        backfill_request_model=backfill_request_model,
-    )
-    res_cls = type(result)
-    has_sync = isinstance(result, Iterator) or (
-        callable(getattr(res_cls, "__enter__", None)) and callable(getattr(res_cls, "__exit__", None))
-    )
-    has_async = isinstance(result, AsyncIterator) or (
-        callable(getattr(res_cls, "__aenter__", None)) and callable(getattr(res_cls, "__aexit__", None))
-    )
-    if has_sync and has_async:
-        return _DualLLMStreamProxy(result, acc)
-    if has_async:
-        return _AsyncLLMStreamProxy(result, acc)
-    return _SyncLLMStreamProxy(result, acc)
 
 
 def _detach_on_error(inv: Any, tok: object | None) -> None:
@@ -208,127 +161,84 @@ def _make_decorator(
     clean_user_id = _clean_identity_str(user_id)
 
     def decorator(func: Callable[P, R]) -> Callable[P, R]:
-        is_classmethod = isinstance(func, classmethod)
-        is_staticmethod = isinstance(func, staticmethod)
-        raw_func: Any = getattr(func, "__func__", func) if (is_classmethod or is_staticmethod) else func
-        is_callable_obj = callable(raw_func) and not inspect.isroutine(raw_func) and not inspect.isclass(raw_func)
-        call_fn = getattr(type(raw_func), "__call__", None) if is_callable_obj else None  # noqa: B004
-
-        is_async_gen = inspect.isasyncgenfunction(raw_func) or (call_fn is not None and inspect.isasyncgenfunction(call_fn))
-        is_sync_gen = inspect.isgeneratorfunction(raw_func) or (call_fn is not None and inspect.isgeneratorfunction(call_fn))
-        is_coro_fn = inspect.iscoroutinefunction(raw_func) or (call_fn is not None and inspect.iscoroutinefunction(call_fn))
-
-        target_name: str = str(name or getattr(raw_func, "__name__", type(raw_func).__name__))
+        target_name = str(name or getattr(func, "__name__", type(func).__name__))
         default_span_name = f"{operation} {model or target_name}" if operation in {"chat", "embeddings"} else f"{operation} {target_name}"
 
         try:
-            sig = inspect.signature(raw_func)
-            precomputed_sig: inspect.Signature | None = sig
-            first_param = next(iter(sig.parameters.values()), None)
-            strip_param = (
-                first_param.name
-                if (
-                    not is_staticmethod
-                    and not is_callable_obj
-                    and first_param is not None
-                    and first_param.kind in {inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD}
-                    and first_param.name in {"self", "cls"}
-                )
-                else None
-            )
-            var_pos_param: str | None = next(
-                (p.name for p in sig.parameters.values() if p.kind == inspect.Parameter.VAR_POSITIONAL), None
-            )
+            parsed_sig = inspect.signature(func)
+            sig: inspect.Signature | None = parsed_sig
+            first = next(iter(parsed_sig.parameters.values()), None)
+            strip_param = first.name if (first is not None and first.name in {"self", "cls"}) else None
+            var_pos = next((p.name for p in parsed_sig.parameters.values() if p.kind == inspect.Parameter.VAR_POSITIONAL), None)
         except Exception:
-            precomputed_sig, strip_param, var_pos_param = None, None, "args"
+            sig, strip_param, var_pos = None, None, "args"
 
-        tool_call_id_params: tuple[str, ...] = (
-            tuple(
-                p
-                for p in _TOOL_CALL_ID_PARAMS
-                if p in precomputed_sig.parameters
-                and precomputed_sig.parameters[p].kind not in {inspect.Parameter.VAR_POSITIONAL, inspect.Parameter.VAR_KEYWORD}
-            )
-            if (operation == "execute_tool" and precomputed_sig is not None)
+        tool_id_params = (
+            tuple(p for p in _TOOL_CALL_ID_PARAMS if p in sig.parameters)
+            if (operation == "execute_tool" and sig is not None)
             else ()
         )
 
-        def _extract_args(args: tuple[Any, ...], kwargs: dict[str, Any]) -> dict[str, Any]:
-            if precomputed_sig is None:
-                return {"args": args, **kwargs}
-            return _bind_precomputed(precomputed_sig, strip_param, args, kwargs, unconditional_strip=is_classmethod)
-
         def _start_call(
-            args: tuple[Any, ...],
-            kwargs: dict[str, Any],
+            args: tuple[Any, ...], kwargs: dict[str, Any]
         ) -> tuple[ExtendedTelemetryHandler | None, Any, Span | None, Any, object | None, bool] | None:
             try:
                 parent_ctx = _build_parent_context(clean_conversation_id, clean_user_id)
                 capture = _state._should_capture_content()
-                needs_args = capture or (operation in {"chat", "embeddings"} and not model) or bool(tool_call_id_params)
-                bound_args = _extract_args(args, kwargs) if needs_args else {}
+                needs_args = capture or (operation in {"chat", "embeddings"} and not model) or bool(tool_id_params)
+                bound = _bind_args(sig, strip_param, args, kwargs) if needs_args else {}
 
                 tool_call_id: str | None = None
-                if tool_call_id_params:
-                    for p in tool_call_id_params:
-                        val = bound_args.get(p)
-                        if val is not None and val != "":
-                            tool_call_id = _safe_str(val)
+                if tool_id_params:
+                    for p in tool_id_params:
+                        if bound.get(p) not in (None, ""):
+                            tool_call_id = _safe_str(bound[p])
                             break
-                    bound_args = {k: v for k, v in bound_args.items() if k not in tool_call_id_params}
+                    bound = {k: v for k, v in bound.items() if k not in tool_id_params}
 
                 extra_attrs: dict[str, Any] = {"user.id": clean_user_id} if clean_user_id is not None else {}
 
                 if operation == "chat":
                     handler = _get_handler()
                     inv = LLMInvocation(request_model=model, provider=provider, attributes=extra_attrs)
-                    _populate_llm_invocation_input(inv, bound_args, capture_content=capture)
-                    backfill_model = not bool(inv.request_model)
-                    if backfill_model:
+                    _populate_llm_input(inv, bound, capture_content=capture)
+                    backfill = not bool(inv.request_model)
+                    if backfill:
                         inv.request_model = target_name
                     handler.start_llm(inv, context=parent_ctx)
-                    return handler, inv, inv.span, context.get_current(), None, backfill_model
+                    return handler, inv, inv.span, context.get_current(), None, backfill
 
                 if operation == "invoke_agent":
                     handler = _get_handler()
-                    in_msgs, sys_parts = (
-                        _to_input_messages(_select_agent_input(bound_args, var_pos_param=var_pos_param))
-                        if capture
-                        else ([], [])
-                    )
-                    inv_agent = InvokeAgentInvocation(
+                    in_msgs, sys_parts = _to_input_messages(_select_agent_input(bound, var_pos_param=var_pos)) if capture else ([], [])
+                    inv_ag = InvokeAgentInvocation(
                         provider=provider or "",
                         agent_name=target_name,
                         input_messages=in_msgs,
                         system_instruction=sys_parts,
                         attributes=extra_attrs,
                     )
-                    handler.start_invoke_agent(inv_agent, context=parent_ctx)
-                    return handler, inv_agent, inv_agent.span, context.get_current(), None, False
+                    handler.start_invoke_agent(inv_ag, context=parent_ctx)
+                    return handler, inv_ag, inv_ag.span, context.get_current(), None, False
 
                 if operation == "execute_tool":
                     handler = _get_handler()
-                    inv_tool = ExecuteToolInvocation(
+                    inv_tl = ExecuteToolInvocation(
                         tool_name=target_name,
                         tool_type="function",
                         tool_call_id=tool_call_id,
-                        tool_call_arguments=bound_args if capture else None,
+                        tool_call_arguments=bound if capture else None,
                         attributes=extra_attrs,
                     )
-                    handler.start_execute_tool(inv_tool, context=parent_ctx)
-                    return handler, inv_tool, inv_tool.span, context.get_current(), None, False
+                    handler.start_execute_tool(inv_tl, context=parent_ctx)
+                    return handler, inv_tl, inv_tl.span, context.get_current(), None, False
 
                 if operation == "embeddings":
                     handler = _get_handler()
-                    explicit_emb_model = model or (str(bound_args.get("model")) if bound_args.get("model") else None)
-                    backfill_model = not bool(explicit_emb_model)
-                    inv_emb = EmbeddingInvocation(
-                        request_model=explicit_emb_model or target_name,
-                        provider=provider,
-                        attributes=extra_attrs,
-                    )
+                    explicit_model = model or (str(bound.get("model")) if bound.get("model") else None)
+                    inv_emb = EmbeddingInvocation(request_model=explicit_model or target_name, provider=provider, attributes=extra_attrs)
                     handler.start_embedding(inv_emb, context=parent_ctx)
-                    return handler, inv_emb, inv_emb.span, context.get_current(), None, backfill_model
+                    return handler, inv_emb, inv_emb.span, context.get_current(), None, not bool(explicit_model)
 
                 # Generic span for invoke_workflow (@chain) and task (@task)
                 span = trace.get_tracer(_TRACER_NAME).start_span(default_span_name, context=parent_ctx)
@@ -342,7 +252,7 @@ def _make_decorator(
                     if operation == "invoke_workflow":
                         span.set_attribute("gen_ai.workflow.name", target_name)
                     if capture:
-                        raw_in = _select_agent_input(bound_args, var_pos_param=var_pos_param) if operation == "invoke_workflow" else bound_args
+                        raw_in = _select_agent_input(bound, var_pos_param=var_pos) if operation == "invoke_workflow" else bound
                         if raw_in is not None:
                             span.set_attribute("gen_ai.input.messages", _format_parts_messages("user", raw_in))
                 return None, None, span, ctx_with_span, context.attach(ctx_with_span), False
@@ -361,27 +271,23 @@ def _make_decorator(
         ) -> Any:
             try:
                 if handler is not None and inv is not None:
-                    if operation == "chat" and _is_llm_stream(result):
-                        return _wrap_llm_stream(handler, inv, result, backfill_request_model=backfill_model)
                     capture = _state._should_capture_content()
                     annotated = _consume_annotated_fields(span) if span is not None else set()
                     _clear_annotated_inputs(inv, annotated)
-                    skip_output = "output" in annotated
+                    skip_out = "output" in annotated
                     if operation == "chat":
-                        _populate_llm_invocation_output(
-                            inv, result, capture_content=(capture and not skip_output), backfill_request_model=backfill_model
-                        )
+                        _populate_llm_output(inv, result, capture_content=(capture and not skip_out), backfill_request_model=backfill_model)
                         handler.stop_llm(inv)
                     elif operation == "invoke_agent":
-                        if capture and not skip_output and result is not None:
+                        if capture and not skip_out and result is not None:
                             inv.output_messages = _to_output_messages(result)
                         handler.stop_invoke_agent(inv)
                     elif operation == "execute_tool":
-                        if capture and not skip_output and result is not None:
+                        if capture and not skip_out and result is not None:
                             inv.tool_call_result = result
                         handler.stop_execute_tool(inv)
                     elif operation == "embeddings":
-                        _populate_embedding_invocation_output(inv, result, backfill_request_model=backfill_model)
+                        _populate_embedding_output(inv, result, backfill_request_model=backfill_model)
                         handler.stop_embedding(inv)
                 elif span is not None:
                     try:
@@ -399,11 +305,7 @@ def _make_decorator(
             return result
 
         def _finish_err(
-            handler: ExtendedTelemetryHandler | None,
-            inv: Any,
-            span: Span | None,
-            tok: object | None,
-            exc: BaseException,
+            handler: ExtendedTelemetryHandler | None, inv: Any, span: Span | None, tok: object | None, exc: BaseException
         ) -> None:
             try:
                 annotated = _consume_annotated_fields(span) if span is not None else set()
@@ -429,32 +331,9 @@ def _make_decorator(
                 _detach_on_error(inv, tok)
                 _safe_end_span(span)
 
-        def _capture_gen_chunk(
-            chunk: Any,
-            llm_acc: _StreamAccumulator | None,
-            capture: bool,
-            chunks: list[Any],
-            captured_chars: int,
-            max_chars: int,
-        ) -> int:
-            if llm_acc is not None:
-                try:
-                    llm_acc.on_chunk(chunk)
-                except Exception as exc:
-                    logger.debug("Failed to process %s stream chunk: %s", operation, exc)
-                return captured_chars
-            if not capture or captured_chars >= max_chars:
-                return captured_chars
-            if isinstance(chunk, str):
-                piece = chunk[: max_chars - captured_chars]
-                chunks.append(piece)
-                return captured_chars + len(piece)
-            if len(chunks) < 256:
-                chunks.append(chunk)
-                return captured_chars + len(_safe_json(chunk))
-            return captured_chars
-
-        def _detach_gen_start(handler: Any, inv: Any, tok: object | None) -> None:
+        def _prepare_gen(
+            handler: ExtendedTelemetryHandler | None, inv: Any, tok: object | None, backfill_model: bool
+        ) -> tuple[bool, int, _StreamAccumulator | None]:
             if handler is not None and inv is not None:
                 if operation == "chat":
                     handler.detach_llm_context(inv)
@@ -463,57 +342,74 @@ def _make_decorator(
                     inv.context_token = None
             else:
                 _safe_detach(tok)
+            capture = _state._should_capture_content()
+            max_chars = _state._max_stream_capture_chars() if capture else 0
+            acc = (
+                _StreamAccumulator(handler, inv, capture_content=capture, max_chars=max_chars, backfill_request_model=backfill_model)
+                if (operation == "chat" and handler is not None and inv is not None)
+                else None
+            )
+            return capture, max_chars, acc
+
+        def _capture_chunk(
+            chunk: Any, acc: _StreamAccumulator | None, capture: bool, chunks: list[Any], chars: int, max_chars: int
+        ) -> int:
+            if acc is not None:
+                try:
+                    acc.on_chunk(chunk)
+                except Exception as exc:
+                    logger.debug("Failed to process %s stream chunk: %s", operation, exc)
+                return chars
+            if not capture or chars >= max_chars:
+                return chars
+            if isinstance(chunk, str):
+                piece = chunk[: max_chars - chars]
+                chunks.append(piece)
+                return chars + len(piece)
+            if len(chunks) < 256:
+                chunks.append(chunk)
+                return chars + len(_safe_json(chunk))
+            return chars
 
         def _finalize_gen(
             handler: ExtendedTelemetryHandler | None,
             inv: Any,
             span: Span | None,
             ctx_with_span: Any,
-            llm_acc: _StreamAccumulator | None,
-            stream_error: BaseException | None,
+            acc: _StreamAccumulator | None,
+            err: BaseException | None,
             capture: bool,
             chunks: list[Any],
-            *,
-            backfill_model: bool = False,
+            backfill_model: bool,
         ) -> None:
-            if llm_acc is not None:
-                llm_acc.finalize(stream_error)
+            if acc is not None:
+                acc.finalize(err)
                 return
             if handler is not None and inv is not None and operation != "chat":
                 inv.context_token = context.attach(ctx_with_span)
-            if stream_error is not None:
-                _finish_err(handler, inv, span, None, stream_error)
+            if err is not None:
+                _finish_err(handler, inv, span, None, err)
                 return
             final_val: Any = ("".join(chunks) if chunks and all(isinstance(c, str) for c in chunks) else chunks) if capture else None
             _finish_ok(handler, inv, span, None, final_val, backfill_model=backfill_model)
 
-        wrapped: Any
-        if is_async_gen:
+        if inspect.isasyncgenfunction(func):
 
-            @functools.wraps(raw_func)
+            @functools.wraps(func)
             async def async_gen_wrapper(*args: P.args, **kwargs: P.kwargs) -> AsyncIterator[Any]:
                 started = _start_call(args, kwargs)
                 if started is None:
-                    async for item in raw_func(*args, **kwargs):
+                    async for item in func(*args, **kwargs):
                         yield item
                     return
-                handler, inv, span, ctx_with_span, tok, backfill_model = started
-                _detach_gen_start(handler, inv, tok)
-                capture = _state._should_capture_content()
-                max_chars = _state._max_stream_capture_chars() if capture else 0
-                llm_acc = (
-                    _StreamAccumulator(handler, inv, capture_content=capture, max_chars=max_chars, backfill_request_model=backfill_model)
-                    if (operation == "chat" and handler is not None and inv is not None)
-                    else None
-                )
+                handler, inv, span, ctx_with_span, tok, backfill = started
+                capture, max_chars, acc = _prepare_gen(handler, inv, tok, backfill)
                 chunks: list[Any] = []
-                captured_chars = 0
-                stream_error: BaseException | None = None
-                it: Any = None
+                chars, err, it = 0, None, None
                 try:
                     step_tok = context.attach(ctx_with_span)
                     try:
-                        it = raw_func(*args, **kwargs)
+                        it = func(*args, **kwargs)
                     finally:
                         _safe_detach(step_tok)
                     while True:
@@ -524,51 +420,40 @@ def _make_decorator(
                             break
                         finally:
                             _safe_detach(step_tok)
-                        captured_chars = _capture_gen_chunk(chunk, llm_acc, capture, chunks, captured_chars, max_chars)
+                        chars = _capture_chunk(chunk, acc, capture, chunks, chars, max_chars)
                         yield chunk
                 except GeneratorExit:
-                    if it is not None:
-                        aclose_fn = _extract_attr(it, "aclose")
-                        if callable(aclose_fn):
-                            try:
-                                await aclose_fn()
-                            except BaseException as exc:
-                                stream_error = exc
-                                raise
+                    if it is not None and callable(getattr(it, "aclose", None)):
+                        try:
+                            await it.aclose()
+                        except BaseException as exc:
+                            err = exc
+                            raise
                     raise
                 except BaseException as exc:
-                    stream_error = exc
+                    err = exc
                     raise
                 finally:
-                    _finalize_gen(handler, inv, span, ctx_with_span, llm_acc, stream_error, capture, chunks, backfill_model=backfill_model)
+                    _finalize_gen(handler, inv, span, ctx_with_span, acc, err, capture, chunks, backfill)
 
-            wrapped = async_gen_wrapper
+            return async_gen_wrapper  # type: ignore[return-value]
 
-        elif is_sync_gen:
+        if inspect.isgeneratorfunction(func):
 
-            @functools.wraps(raw_func)
+            @functools.wraps(func)
             def sync_gen_wrapper(*args: P.args, **kwargs: P.kwargs) -> Iterator[Any]:
                 started = _start_call(args, kwargs)
                 if started is None:
-                    yield from raw_func(*args, **kwargs)
+                    yield from func(*args, **kwargs)
                     return
-                handler, inv, span, ctx_with_span, tok, backfill_model = started
-                _detach_gen_start(handler, inv, tok)
-                capture = _state._should_capture_content()
-                max_chars = _state._max_stream_capture_chars() if capture else 0
-                llm_acc = (
-                    _StreamAccumulator(handler, inv, capture_content=capture, max_chars=max_chars, backfill_request_model=backfill_model)
-                    if (operation == "chat" and handler is not None and inv is not None)
-                    else None
-                )
+                handler, inv, span, ctx_with_span, tok, backfill = started
+                capture, max_chars, acc = _prepare_gen(handler, inv, tok, backfill)
                 chunks: list[Any] = []
-                captured_chars = 0
-                stream_error: BaseException | None = None
-                it: Any = None
+                chars, err, it = 0, None, None
                 try:
                     step_tok = context.attach(ctx_with_span)
                     try:
-                        it = raw_func(*args, **kwargs)
+                        it = func(*args, **kwargs)
                     finally:
                         _safe_detach(step_tok)
                     while True:
@@ -579,64 +464,54 @@ def _make_decorator(
                             break
                         finally:
                             _safe_detach(step_tok)
-                        captured_chars = _capture_gen_chunk(chunk, llm_acc, capture, chunks, captured_chars, max_chars)
+                        chars = _capture_chunk(chunk, acc, capture, chunks, chars, max_chars)
                         yield chunk
                 except GeneratorExit:
-                    if it is not None:
-                        close_fn = _extract_attr(it, "close")
-                        if callable(close_fn):
-                            try:
-                                close_fn()
-                            except BaseException as exc:
-                                stream_error = exc
-                                raise
+                    if it is not None and callable(getattr(it, "close", None)):
+                        try:
+                            it.close()
+                        except BaseException as exc:
+                            err = exc
+                            raise
                     raise
                 except BaseException as exc:
-                    stream_error = exc
+                    err = exc
                     raise
                 finally:
-                    _finalize_gen(handler, inv, span, ctx_with_span, llm_acc, stream_error, capture, chunks, backfill_model=backfill_model)
+                    _finalize_gen(handler, inv, span, ctx_with_span, acc, err, capture, chunks, backfill)
 
-            wrapped = sync_gen_wrapper
+            return sync_gen_wrapper  # type: ignore[return-value]
 
-        elif is_coro_fn:
+        if inspect.iscoroutinefunction(func):
 
-            @functools.wraps(raw_func)
+            @functools.wraps(func)
             async def async_wrapper(*args: P.args, **kwargs: P.kwargs) -> Any:
                 started = _start_call(args, kwargs)
                 if started is None:
-                    return await raw_func(*args, **kwargs)
-                handler, inv, span, _, tok, backfill_model = started
+                    return await func(*args, **kwargs)
+                handler, inv, span, _, tok, backfill = started
                 try:
-                    result = await raw_func(*args, **kwargs)
+                    result = await func(*args, **kwargs)
                 except BaseException as exc:
                     _finish_err(handler, inv, span, tok, exc)
                     raise
-                return _finish_ok(handler, inv, span, tok, result, backfill_model=backfill_model)
+                return _finish_ok(handler, inv, span, tok, result, backfill_model=backfill)
 
-            wrapped = async_wrapper
+            return async_wrapper  # type: ignore[return-value]
 
-        else:
+        @functools.wraps(func)
+        def sync_wrapper(*args: P.args, **kwargs: P.kwargs) -> Any:
+            started = _start_call(args, kwargs)
+            if started is None:
+                return func(*args, **kwargs)
+            handler, inv, span, _, tok, backfill = started
+            try:
+                result = func(*args, **kwargs)
+            except BaseException as exc:
+                _finish_err(handler, inv, span, tok, exc)
+                raise
+            return _finish_ok(handler, inv, span, tok, result, backfill_model=backfill)
 
-            @functools.wraps(raw_func)
-            def sync_wrapper(*args: P.args, **kwargs: P.kwargs) -> Any:
-                started = _start_call(args, kwargs)
-                if started is None:
-                    return raw_func(*args, **kwargs)
-                handler, inv, span, _, tok, backfill_model = started
-                try:
-                    result = raw_func(*args, **kwargs)
-                except BaseException as exc:
-                    _finish_err(handler, inv, span, tok, exc)
-                    raise
-                return _finish_ok(handler, inv, span, tok, result, backfill_model=backfill_model)
-
-            wrapped = sync_wrapper
-
-        if is_classmethod:
-            return classmethod(wrapped)  # type: ignore[return-value]
-        if is_staticmethod:
-            return staticmethod(wrapped)
-        return wrapped
+        return sync_wrapper
 
     return decorator

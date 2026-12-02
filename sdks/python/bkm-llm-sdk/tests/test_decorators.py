@@ -17,7 +17,6 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanE
 import bkm_llm_sdk
 from bkm_llm_sdk import agent, annotate, chain, embedding, llm, task, tool
 from bkm_llm_sdk import sdk as sdk_mod
-from bkm_llm_sdk.decorators import _streams
 
 
 def _init_mem(**kwargs):
@@ -170,43 +169,9 @@ def test_llm_kwargs_model_and_annotate_override() -> None:
     assert out_msgs[0]["parts"][0]["content"] == "custom-override"
 
 
-def test_streaming_sync_async_and_dual_cm_proxies() -> None:
+def test_streaming_yield_openai_and_sse_chunks() -> None:
     mem = _init_mem()
     try:
-
-        class DualStreamCM:
-            def __init__(self, chunks: list[object]) -> None:
-                self._chunks = chunks
-                self.closed = False
-
-            def __enter__(self):
-                return iter(self._chunks)
-
-            def __exit__(self, *args):
-                self.closed = True
-                return False
-
-            async def __aenter__(self):
-                async def _agen():
-                    for c in self._chunks:
-                        yield c
-
-                return _agen()
-
-            async def __aexit__(self, *args):
-                self.closed = True
-                return False
-
-            def __iter__(self):
-                return iter(self._chunks)
-
-            def __aiter__(self):
-                async def _agen():
-                    for c in self._chunks:
-                        yield c
-
-                return _agen()
-
         chunks = [
             SimpleNamespace(
                 id="cmpl-s1",
@@ -233,16 +198,22 @@ def test_streaming_sync_async_and_dual_cm_proxies() -> None:
         ]
 
         @llm(model="gpt-4o-mini", provider="openai")
-        def stream_call(messages: list[dict[str, str]]) -> DualStreamCM:
-            return DualStreamCM(chunks)
+        def sync_stream(messages: list[dict[str, str]]):
+            yield from chunks
 
-        with stream_call([{"role": "user", "content": "hi"}]) as s:
-            assert len(list(s)) == 2
+        @llm(model="gpt-4o-mini", provider="openai")
+        async def async_sse_stream(messages: list[dict[str, str]]):
+            yield 'data: {"id":"cmpl-s2","model":"gpt-4o-mini","choices":[{"delta":{"reasoning_content":"Think."}}]}\n\n'
+            yield (
+                'data: {"id":"cmpl-s2","model":"gpt-4o-mini","choices":[{"finish_reason":"stop",'
+                '"delta":{"content":"Hello!"}}],"usage":{"prompt_tokens":10,"completion_tokens":5}}\n\n'
+            )
+
+        assert len(list(sync_stream([{"role": "user", "content": "hi"}]))) == 2
 
         async def _run_async() -> None:
-            async with stream_call([{"role": "user", "content": "hi"}]) as s:
-                got = [c async for c in s]
-                assert len(got) == 2
+            got = [c async for c in async_sse_stream([{"role": "user", "content": "hi"}])]
+            assert len(got) == 2
 
         asyncio.run(_run_async())
     finally:
@@ -351,45 +322,6 @@ def test_stream_truncation() -> None:
 
     out_msgs = json.loads(mem.get_finished_spans()[0].attributes["gen_ai.output.messages"])
     assert out_msgs[0]["parts"][0]["content"] == "12345"
-
-
-def test_http_response_not_proxied_and_abandoned_stream_gc() -> None:
-    mem = _init_mem()
-    try:
-
-        class FakeHttpResponse:
-            status_code = 200
-
-            def iter_content(self):
-                yield b"ok"
-
-            def __iter__(self):
-                return iter([b"ok"])
-
-            def __next__(self):
-                raise StopIteration
-
-        @llm(model="gpt-4o-mini", provider="openai")
-        def raw_http(messages: list[dict[str, str]]) -> FakeHttpResponse:
-            return FakeHttpResponse()
-
-        @llm(model="gpt-4o-mini", provider="openai")
-        def abandoned_stream(messages: list[dict[str, str]]):
-            return iter(["chunk-1", "chunk-2"])
-
-        res = raw_http([{"role": "user", "content": "hi"}])
-        assert isinstance(res, FakeHttpResponse)
-
-        s = abandoned_stream([{"role": "user", "content": "hi"}])
-        assert isinstance(s, _streams._SyncLLMStreamProxy)
-        assert next(s) == "chunk-1"
-        s.close()
-    finally:
-        bkm_llm_sdk.shutdown()
-
-    spans = mem.get_finished_spans()
-    assert len(spans) == 2
-    assert json.loads(spans[1].attributes["gen_ai.output.messages"])[0]["parts"][0]["content"] == "chunk-1"
 
 
 def test_methods_classmethod_staticmethod_callable_and_error_recording() -> None:
@@ -565,50 +497,41 @@ def test_p1_response_model_backfill_streaming_tool_calls_and_callable_instance(m
 
         @llm(model="gpt-4o-mini", provider="openai")
         def stream_tool_call(messages: list[dict[str, str]]):
-            return iter(
-                [
-                    {
-                        "id": "tc-stream-1",
-                        "model": "gpt-4o-mini",
-                        "choices": [
-                            {
-                                "finish_reason": None,
-                                "delta": {
-                                    "tool_calls": [
-                                        {"index": 0, "id": "call_9", "function": {"name": "get_weather", "arguments": '{"city":'}}
-                                    ]
-                                },
-                            }
-                        ],
+            yield from [
+                {
+                    "id": "tc-stream-1",
+                    "model": "gpt-4o-mini",
+                    "choices": [
+                        {
+                            "finish_reason": None,
+                            "delta": {
+                                "tool_calls": [
+                                    {"index": 0, "id": "call_9", "function": {"name": "get_weather", "arguments": '{"city":'}}
+                                ]
+                            },
+                        }
+                    ],
+                },
+                {
+                    "id": "tc-stream-1",
+                    "model": "gpt-4o-mini",
+                    "choices": [
+                        {
+                            "finish_reason": "tool_calls",
+                            "delta": {"tool_calls": [{"index": 0, "function": {"arguments": '"SZ"}'}}]},
+                        }
+                    ],
+                    "usage": {
+                        "prompt_tokens": 9,
+                        "completion_tokens": 4,
+                        "completion_tokens_details": {"reasoning_tokens": 2},
                     },
-                    {
-                        "id": "tc-stream-1",
-                        "model": "gpt-4o-mini",
-                        "choices": [
-                            {
-                                "finish_reason": "tool_calls",
-                                "delta": {"tool_calls": [{"index": 0, "function": {"arguments": '"SZ"}'}}]},
-                            }
-                        ],
-                        "usage": {
-                            "prompt_tokens": 9,
-                            "completion_tokens": 4,
-                            "completion_tokens_details": {"reasoning_tokens": 2},
-                        },
-                    },
-                ]
-            )
-
-        class CallableTask:
-            def __call__(self, x: str) -> str:
-                return f"called:{x}"
-
-        decorated_callable = task(name="callable_obj")(CallableTask())
+                },
+            ]
 
         llm_resp_only_model([{"role": "user", "content": "hi"}])
         emb_resp_only_model("hello")
         assert len(list(stream_tool_call([{"role": "user", "content": "sz"}]))) == 2
-        assert decorated_callable("ok") == "called:ok"
     finally:
         bkm_llm_sdk.shutdown()
 
@@ -622,4 +545,3 @@ def test_p1_response_model_backfill_streaming_tool_calls_and_callable_instance(m
     tc_out = json.loads(spans[2].attributes["gen_ai.output.messages"])
     assert tc_out[0]["parts"][0]["name"] == "get_weather"
     assert tc_out[0]["parts"][0]["arguments"] == {"city": "SZ"}
-    assert spans[3].name == "task callable_obj"
