@@ -220,7 +220,7 @@ def _make_decorator(
                         tool_name=target_name,
                         tool_type="function",
                         tool_call_id=tool_call_id,
-                        tool_call_arguments=bound if capture else None,
+                        tool_call_arguments=_safe_json(bound) if capture else None,
                         attributes=extra_attrs,
                     )
                     handler.start_execute_tool(inv_tl, context=parent_ctx)
@@ -234,6 +234,8 @@ def _make_decorator(
                     return handler, inv_emb, inv_emb.span, context.get_current(), None, not bool(explicit_model)
 
                 # Generic span for invoke_workflow (@chain) and task (@task)
+                raw_in = (_select_agent_input(bound, var_pos_param=var_pos) if operation == "invoke_workflow" else bound) if capture else None
+                in_msg_json = _format_parts_messages("user", raw_in) if raw_in is not None else None
                 span = trace.get_tracer(_TRACER_NAME).start_span(default_span_name, context=parent_ctx)
                 ctx_with_span = trace.set_span_in_context(span, parent_ctx)
                 if span.is_recording():
@@ -244,10 +246,8 @@ def _make_decorator(
                         span.set_attribute("user.id", clean_user_id)
                     if operation == "invoke_workflow":
                         span.set_attribute("gen_ai.workflow.name", target_name)
-                    if capture:
-                        raw_in = _select_agent_input(bound, var_pos_param=var_pos) if operation == "invoke_workflow" else bound
-                        if raw_in is not None:
-                            span.set_attribute("gen_ai.input.messages", _format_parts_messages("user", raw_in))
+                    if in_msg_json is not None:
+                        span.set_attribute("gen_ai.input.messages", in_msg_json)
                 return None, None, span, ctx_with_span, context.attach(ctx_with_span), False
             except Exception as exc:
                 logger.debug("Failed to start %s span: %s", operation, exc)
@@ -277,7 +277,7 @@ def _make_decorator(
                         handler.stop_invoke_agent(inv)
                     elif operation == "execute_tool":
                         if capture and not skip_out and result is not None:
-                            inv.tool_call_result = result
+                            inv.tool_call_result = result if isinstance(result, str) else _safe_json(result)
                         handler.stop_execute_tool(inv)
                     elif operation == "embeddings":
                         _populate_embedding_output(inv, result, backfill_request_model=backfill_model)
@@ -294,8 +294,11 @@ def _make_decorator(
             except Exception as exc:
                 logger.debug("Failed to finalize %s span: %s", operation, exc)
                 _detach(getattr(inv, "context_token", None) if inv is not None else tok)
-                if span is not None:
-                    span.end()
+                if span is not None and span.is_recording():
+                    try:
+                        span.end()
+                    except Exception:
+                        pass
             return result
 
         def _finish_err(
@@ -327,8 +330,11 @@ def _make_decorator(
             except Exception as err_exc:
                 logger.debug("Failed to record error on %s span: %s", operation, err_exc)
                 _detach(getattr(inv, "context_token", None) if inv is not None else tok)
-                if span is not None:
-                    span.end()
+                if span is not None and span.is_recording():
+                    try:
+                        span.end()
+                    except Exception:
+                        pass
 
         def _detach_gen_start(handler: ExtendedTelemetryHandler | None, inv: Any, tok: object | None) -> tuple[bool, int]:
             if handler is not None and inv is not None:
@@ -343,17 +349,20 @@ def _make_decorator(
             return capture, (_state._max_stream_capture_chars() if capture else 0)
 
         def _capture_chunk(inv: Any, chunk: Any, capture: bool, chunks: list[Any], chars: int, max_chars: int) -> int:
-            if operation == "chat" and inv is not None and inv.monotonic_first_token_s is None and chunk:
-                inv.monotonic_first_token_s = timeit.default_timer()
-            if not capture or chars >= max_chars:
-                return chars
-            if isinstance(chunk, str):
-                piece = chunk[: max_chars - chars]
-                chunks.append(piece)
-                return chars + len(piece)
-            if len(chunks) < 256:
-                chunks.append(chunk)
-                return chars + len(_safe_json(chunk))
+            try:
+                if operation == "chat" and inv is not None and inv.monotonic_first_token_s is None and chunk is not None and chunk != "":
+                    inv.monotonic_first_token_s = timeit.default_timer()
+                if not capture or chars >= max_chars:
+                    return chars
+                if isinstance(chunk, str):
+                    piece = chunk[: max_chars - chars]
+                    chunks.append(piece)
+                    return chars + len(piece)
+                if len(chunks) < 256:
+                    chunks.append(chunk)
+                    return chars + len(_safe_json(chunk))
+            except Exception as exc:
+                logger.debug("Failed to capture %s stream chunk: %s", operation, exc)
             return chars
 
         def _finalize_gen(

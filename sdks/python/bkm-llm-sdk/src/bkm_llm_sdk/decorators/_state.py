@@ -82,11 +82,18 @@ def _consume_annotated_fields(span: Span) -> set[str]:
             return set()
 
 
+def _safe_str(value: Any) -> str:
+    try:
+        return str(value)
+    except Exception:
+        return f"<{type(value).__name__}>"
+
+
 def _safe_json(obj: Any) -> str:
     try:
-        return json.dumps(obj, ensure_ascii=False, default=str)
+        return json.dumps(obj, ensure_ascii=False, default=_safe_str)
     except Exception:
-        return str(obj)
+        return _safe_str(obj)
 
 
 def _safe_int(value: Any) -> int | None:
@@ -111,7 +118,12 @@ def _enum_or_str(value: Any) -> str | None:
 def _get_field(obj: Any, key: str, default: Any = None) -> Any:
     if obj is None:
         return default
-    return obj.get(key, default) if isinstance(obj, Mapping) else getattr(obj, key, default)
+    if isinstance(obj, Mapping):
+        return obj.get(key, default)
+    try:
+        return getattr(obj, key, default)
+    except Exception:
+        return default
 
 
 def _clean_identity_str(value: IdentityValue) -> str | None:
@@ -132,12 +144,15 @@ def _sanitize_context_attributes(attributes: Mapping[str, Any] | None) -> dict[s
         key = raw_key.strip()
         if not key or raw_val is None:
             continue
-        if isinstance(raw_val, (bool, int, float, str)):
-            clean[key] = raw_val
-        elif isinstance(raw_val, Mapping):
-            clean[key] = json.dumps(raw_val, ensure_ascii=False, separators=(",", ":"), default=str)
-        elif isinstance(raw_val, (list, tuple)):
-            clean[key] = tuple(raw_val) if all(isinstance(x, (bool, int, float, str)) for x in raw_val) else _safe_json(raw_val)
-        else:
-            clean[key] = str(raw_val)
+        try:
+            if isinstance(raw_val, (bool, int, float, str)):
+                clean[key] = raw_val
+            elif isinstance(raw_val, Mapping):
+                clean[key] = json.dumps(raw_val, ensure_ascii=False, separators=(",", ":"), default=_safe_str)
+            elif isinstance(raw_val, (list, tuple)):
+                clean[key] = tuple(raw_val) if all(isinstance(x, (bool, int, float, str)) for x in raw_val) else _safe_json(raw_val)
+            else:
+                clean[key] = _safe_str(raw_val)
+        except Exception:
+            clean[key] = _safe_str(raw_val)
     return clean

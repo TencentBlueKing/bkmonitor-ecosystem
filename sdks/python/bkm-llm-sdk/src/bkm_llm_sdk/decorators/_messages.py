@@ -68,6 +68,15 @@ def _parse_json_or_raw(raw: Any) -> Any:
         return raw
 
 
+def _json_safe(value: Any) -> Any:
+    if value is None or isinstance(value, (bool, int, float, str)):
+        return value
+    try:
+        return json.loads(json.dumps(value, ensure_ascii=False, default=str))
+    except Exception:
+        return _safe_json(value)
+
+
 def _parse_tool_calls(raw_calls: Any) -> list[ToolCall]:
     calls: list[ToolCall] = []
     for tc in _as_list(raw_calls):
@@ -76,7 +85,7 @@ def _parse_tool_calls(raw_calls: Any) -> list[ToolCall]:
         raw_args = _get_field(fn, "arguments") if fn is not None else _get_field(tc, "arguments")
         if raw_args is None:
             raw_args = _get_field(tc, "args")
-        calls.append(ToolCall(name=name, arguments=_parse_json_or_raw(raw_args), id=_enum_or_str(_get_field(tc, "id"))))
+        calls.append(ToolCall(name=name, arguments=_json_safe(_parse_json_or_raw(raw_args)), id=_enum_or_str(_get_field(tc, "id"))))
     return calls
 
 
@@ -99,7 +108,7 @@ def _to_input_messages(raw: Any) -> tuple[list[InputMessage], list[MessagePart]]
                 continue
             if role == "tool":
                 call_id = _enum_or_str(_get_field(msg, "tool_call_id") or _get_field(msg, "id"))
-                messages.append(InputMessage(role="tool", parts=[ToolCallResponse(response=content, id=call_id)]))
+                messages.append(InputMessage(role="tool", parts=[ToolCallResponse(response=_json_safe(content), id=call_id)]))
                 continue
             parts = _extract_content_parts(content)
             reasoning = _get_field(msg, "reasoning_content")

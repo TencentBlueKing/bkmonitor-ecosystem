@@ -84,14 +84,15 @@ async def run_multi_turn(turns: list[str], user_id: str, session_id: str) -> Non
     await session_service.create_session(app_name=APP_NAME, user_id=user_id, session_id=session_id)
     runner = Runner(app_name=APP_NAME, agent=agent, session_service=session_service)
 
-    for idx, prompt in enumerate(turns, 1):
-        user_message = types.Content(role="user", parts=[types.Part(text=prompt)])
-        answer = ""
-        async for event in runner.run_async(user_id=user_id, session_id=session_id, new_message=user_message):
-            text = _extract_text(getattr(event, "content", None))
-            if text:
-                answer = text
-        print(f"[Turn {idx}] Q: {prompt}\n[Turn {idx}] A: {answer[:120]}...")
+    async with bkm_llm_sdk.trace_context(user_id=user_id):
+        for idx, prompt in enumerate(turns, 1):
+            user_message = types.Content(role="user", parts=[types.Part(text=prompt)])
+            answer = ""
+            async for event in runner.run_async(user_id=user_id, session_id=session_id, new_message=user_message):
+                text = _extract_text(getattr(event, "content", None))
+                if text:
+                    answer = text
+            print(f"[Turn {idx}] Q: {prompt}\n[Turn {idx}] A: {answer[:120]}...")
 
 
 def main() -> None:

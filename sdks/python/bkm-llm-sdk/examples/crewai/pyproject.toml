@@ -3,8 +3,8 @@ name = "weather-agent-crewai"
 version = "0.1.0"
 requires-python = ">=3.10"
 dependencies = [
-    "bkm-llm-sdk[crewai]",
-    "crewai>=0.100.0",
+    "bkm-llm-sdk[crewai,litellm]",
+    "crewai[litellm]>=0.100.0",
 ]
 
 [tool.uv]

@@ -56,6 +56,7 @@ def main() -> None:
         api_key=os.environ["OPENAI_API_KEY"],
         base_url=os.getenv("OPENAI_BASE_URL") or None,
         temperature=0.0,
+        is_litellm=True,
     )
 
     agent = Agent(

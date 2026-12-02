@@ -195,6 +195,7 @@ def init(
             and type(metrics.get_meter_provider()).__name__ == "_ProxyMeterProvider"
         ):
             m_exp: Any = None
+            reader: Any = None
             try:
                 m_exp = _build_otlp_metric_exporter(endpoint=explicit_ep, api_key=explicit_key, headers=headers)
                 reader = PeriodicExportingMetricReader(m_exp)
@@ -202,9 +203,10 @@ def init(
                 metrics.set_meter_provider(mp)
                 _METER_PROVIDER = mp
             except Exception as exc:
-                if m_exp is not None:
+                cleanup_target = reader if reader is not None else m_exp
+                if cleanup_target is not None:
                     try:
-                        m_exp.shutdown()
+                        cleanup_target.shutdown()
                     except Exception:
                         pass
                 logger.warning("Failed to initialize OTel MeterProvider (failing open): %s", exc)
@@ -218,7 +220,7 @@ def init(
             atexit.register(shutdown)
             _ATEXIT_REGISTERED = True
 
-    return _activate_instrumentors()
+        return _activate_instrumentors()
 
 
 def force_flush(timeout_millis: int = 30000) -> bool:
@@ -247,7 +249,7 @@ def shutdown() -> None:
     with _INIT_LOCK:
         tp, tp_owned, procs, mp = _TRACER_PROVIDER, _TRACER_OWNED, list(_ATTACHED_PROCESSORS), _METER_PROVIDER
         _TRACER_PROVIDER, _TRACER_OWNED, _ATTACHED_PROCESSORS, _METER_PROVIDER = None, False, [], None
-        if tp is not None and tp_owned:
+        if tp is not None:
             _SHUTDOWN_TRACER_PROVIDER = tp
         _decorators._reset_runtime_config()
 

@@ -18,6 +18,7 @@ from .decorators._state import (
 )
 
 logger = logging.getLogger("bkm_llm_sdk.sdk")
+_TRACE_CTX_TOKENS: ContextVar[tuple[object | None, ...]] = ContextVar("bkm_trace_ctx_tokens", default=())
 
 
 class _TraceContext:
@@ -35,7 +36,6 @@ class _TraceContext:
         self._user_id = _clean_identity_str(user_id)
         self._attributes = _sanitize_context_attributes(attributes)
         self._as_baggage = bool(as_baggage)
-        self._tokens: ContextVar[tuple[object | None, ...]] = ContextVar("bkm_trace_ctx_tokens", default=())
 
     def __enter__(self) -> _TraceContext:
         token: object | None = None
@@ -59,15 +59,15 @@ class _TraceContext:
                 token = otel_context.attach(ctx)
             except Exception as exc:
                 logger.debug("Failed to attach trace_context attributes: %s", exc)
-        self._tokens.set((*self._tokens.get(), token))
+        _TRACE_CTX_TOKENS.set((*_TRACE_CTX_TOKENS.get(), token))
         return self
 
     def __exit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> Literal[False]:
-        stack = self._tokens.get()
+        stack = _TRACE_CTX_TOKENS.get()
         if not stack:
             return False
         token = stack[-1]
-        self._tokens.set(stack[:-1])
+        _TRACE_CTX_TOKENS.set(stack[:-1])
         if token is not None:
             try:
                 otel_context.detach(token)  # type: ignore[arg-type]
