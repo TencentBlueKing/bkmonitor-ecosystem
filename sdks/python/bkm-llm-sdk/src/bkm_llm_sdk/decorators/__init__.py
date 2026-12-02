@@ -90,7 +90,7 @@ def llm(
     model: str | None = None,
     provider: str | None = None,
 ) -> Any:
-    """Decorate an LLM call (`chat` span with OpenAI-compatible usage/message extraction; use `annotate()` for custom HTTP formats)."""
+    """Decorate an LLM call (`chat` span with OpenAI-compatible extraction; use `annotate()` for custom formats)."""
     dec = _make_decorator("chat", name=name, model=model, provider=provider)
     return dec(func) if func is not None else dec
 

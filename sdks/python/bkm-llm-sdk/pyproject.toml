@@ -63,12 +63,14 @@ target-version = "py310"
 line-length = 120
 
 [tool.ruff.lint]
-select = ["E", "F", "W", "I", "UP", "B"]
-ignore = ["E501"]
+select = ["E", "F", "W", "I", "UP", "B", "C90"]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 10
 
 [tool.ruff.lint.per-file-ignores]
-"examples/*/main.py" = ["E402"]
-"tests/*.py" = ["B018", "UP028"]
+"examples/*/main.py" = ["E402", "E501"]
+"tests/*.py" = ["B018", "UP028", "C901"]
 
 [tool.mypy]
 python_version = "3.10"
