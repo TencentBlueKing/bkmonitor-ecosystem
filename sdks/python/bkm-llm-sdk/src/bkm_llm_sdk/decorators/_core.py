@@ -121,7 +121,7 @@ def _apply_tags(target: Span, tags: Mapping[str, Any] | None) -> None:
         return
     for k, v in tags.items():
         if isinstance(k, str) and k and v is not None:
-            target.set_attribute(k, v if isinstance(v, (bool, int, float, str)) else _safe_json(v))
+            target.set_attribute(k, v if isinstance(v, bool | int | float | str) else _safe_json(v))
 
 
 def annotate(

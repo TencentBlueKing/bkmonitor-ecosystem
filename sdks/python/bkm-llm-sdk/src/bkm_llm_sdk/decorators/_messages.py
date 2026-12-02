@@ -34,7 +34,7 @@ _AGENT_INPUT_KEYS = ("prompt", "query", "question", "input", "message", "text", 
 
 
 def _as_list(value: Any) -> list[Any]:
-    if value is None or isinstance(value, (str, bytes, bytearray, Mapping)):
+    if value is None or isinstance(value, str | bytes | bytearray | Mapping):
         return []
     return list(value) if isinstance(value, Sequence) else []
 
@@ -58,7 +58,7 @@ def _extract_content_parts(content: Any) -> list[MessagePart]:
         return []
     if isinstance(content, str):
         return [Text(content=content)] if content else []
-    if isinstance(content, Sequence) and not isinstance(content, (bytes, bytearray)):
+    if isinstance(content, Sequence) and not isinstance(content, bytes | bytearray):
         return [p for item in content if (p := _extract_single_part(item)) is not None]
     return [Text(content=_safe_json(content))]
 
@@ -73,7 +73,7 @@ def _parse_json_or_raw(raw: Any) -> Any:
 
 
 def _json_safe(value: Any) -> Any:
-    if value is None or isinstance(value, (bool, int, float, str)):
+    if value is None or isinstance(value, bool | int | float | str):
         return value
     try:
         return json.loads(json.dumps(value, ensure_ascii=False, default=str))
@@ -163,7 +163,7 @@ def _bind_args(
     except Exception:
         out = {"args": args, **kwargs}
     if strip_param and strip_param in out and args and out[strip_param] is args[0]:
-        if not isinstance(args[0], (str, bytes, int, float, bool, list, dict)):
+        if not isinstance(args[0], str | bytes | int | float | bool | list | dict):
             out.pop(strip_param, None)
     return out
 

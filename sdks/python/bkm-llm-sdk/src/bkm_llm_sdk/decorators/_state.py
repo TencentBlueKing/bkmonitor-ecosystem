@@ -139,7 +139,7 @@ def _clean_identity_str(value: IdentityValue) -> str | None:
         return None
     if isinstance(value, str):
         return value.strip() or None
-    return str(value) if isinstance(value, (int, uuid.UUID)) else None
+    return str(value) if isinstance(value, int | uuid.UUID) else None
 
 
 def _sanitize_context_attributes(attributes: Mapping[str, Any] | None) -> dict[str, Any]:
@@ -153,14 +153,14 @@ def _sanitize_context_attributes(attributes: Mapping[str, Any] | None) -> dict[s
         if not key or raw_val is None:
             continue
         try:
-            if isinstance(raw_val, (bool, int, float, str)):
+            if isinstance(raw_val, bool | int | float | str):
                 clean[key] = raw_val
             elif isinstance(raw_val, Mapping):
                 clean[key] = json.dumps(raw_val, ensure_ascii=False, separators=(",", ":"), default=_safe_str)
-            elif isinstance(raw_val, (list, tuple)):
+            elif isinstance(raw_val, list | tuple):
                 clean[key] = (
                     tuple(raw_val)
-                    if all(isinstance(x, (bool, int, float, str)) for x in raw_val)
+                    if all(isinstance(x, bool | int | float | str) for x in raw_val)
                     else _safe_json(raw_val)
                 )
             else:

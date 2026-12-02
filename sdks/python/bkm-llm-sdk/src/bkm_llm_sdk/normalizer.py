@@ -102,7 +102,7 @@ def normalize_attributes(attrs: Mapping[str, Any] | None) -> dict[str, Any]:
 
     if "gen_ai.response.time_to_first_token" in out:
         raw_ttft = out.pop("gen_ai.response.time_to_first_token")
-        if isinstance(raw_ttft, (int, float)) and not isinstance(raw_ttft, bool):
+        if isinstance(raw_ttft, int | float) and not isinstance(raw_ttft, bool):
             out.setdefault("gen_ai.response.time_to_first_chunk", float(raw_ttft) / 1_000_000_000.0)
 
     for old_key, new_key in (
