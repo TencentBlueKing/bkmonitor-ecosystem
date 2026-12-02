@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import logging
 import math
 import os
 import threading
@@ -13,12 +12,9 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
-from opentelemetry import _logs, baggage, context, metrics, trace
-from opentelemetry.context import _SUPPRESS_INSTRUMENTATION_KEY
-from opentelemetry.sdk._logs import LoggerProvider
-from opentelemetry.sdk._logs.export import InMemoryLogRecordExporter, SimpleLogRecordProcessor
+from opentelemetry import baggage, metrics, trace
 from opentelemetry.sdk.metrics import MeterProvider
-from opentelemetry.sdk.metrics.export import InMemoryMetricReader, PeriodicExportingMetricReader
+from opentelemetry.sdk.metrics.export import PeriodicExportingMetricReader
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
@@ -26,7 +22,6 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanE
 import bkm_llm_sdk
 from bkm_llm_sdk import sdk as sdk_mod
 from bkm_llm_sdk._exporters import _append_http_traces_path, _resolve_headers
-from bkm_llm_sdk._processors import _OtelInternalLogFilter
 from bkm_llm_sdk.normalizer import BkGenAiSpanExporter, normalize_attributes
 
 
@@ -34,7 +29,6 @@ def _init_patched(
     *,
     span_exporter=None,
     metric_reader=None,
-    log_exporter=None,
     **init_kwargs,
 ) -> list[str]:
     """Call public init() with optional in-memory OTel backends patched in."""
@@ -46,9 +40,6 @@ def _init_patched(
         if metric_reader is not None:
             stack.enter_context(patch.object(sdk_mod, "_build_otlp_metric_exporter", return_value=object()))
             stack.enter_context(patch.object(sdk_mod, "PeriodicExportingMetricReader", lambda _exp: metric_reader))
-        if log_exporter is not None:
-            stack.enter_context(patch.object(sdk_mod, "_build_otlp_log_exporter", return_value=log_exporter))
-            stack.enter_context(patch.object(sdk_mod, "BatchLogRecordProcessor", SimpleLogRecordProcessor))
         return bkm_llm_sdk.init(**init_kwargs)
 
 
@@ -123,7 +114,7 @@ def test_otel_resource_attributes_service_name_preserved() -> None:
     assert sp.resource.attributes["env"] == "prod"
 
 
-def test_coexistence_with_host_tracer_provider_shutdown_and_reinit() -> None:
+def test_coexistence_with_host_tracer_provider_shutdown() -> None:
     host_mem = InMemorySpanExporter()
     host_tp = TracerProvider()
     host_tp.add_span_processor(SimpleSpanProcessor(host_mem))
@@ -141,20 +132,10 @@ def test_coexistence_with_host_tracer_provider_shutdown_and_reinit() -> None:
     # Host provider remains usable after SDK shutdown
     with trace.get_tracer("coexist").start_as_current_span("host-only"):
         pass
-
-    # Re-init attaches cleanly to the same swappable slot
-    sdk_mem2 = InMemorySpanExporter()
-    _init_patched(span_exporter=sdk_mem2, enable_metrics=False)
-    try:
-        with trace.get_tracer("coexist").start_as_current_span("span-2"):
-            pass
-    finally:
-        bkm_llm_sdk.shutdown()
-        host_tp.shutdown()
+    host_tp.shutdown()
 
     assert [s.name for s in sdk_mem1.get_finished_spans()] == ["span-1"]
-    assert [s.name for s in sdk_mem2.get_finished_spans()] == ["span-2"]
-    assert [s.name for s in host_mem.get_finished_spans()] == ["span-1", "host-only", "span-2"]
+    assert [s.name for s in host_mem.get_finished_spans()] == ["span-1", "host-only"]
 
 
 def test_reinit_after_shutdown_and_noop_provider_leak_zero_threads() -> None:
@@ -168,7 +149,7 @@ def test_reinit_after_shutdown_and_noop_provider_leak_zero_threads() -> None:
     assert after - before == set()
 
 
-def test_metrics_and_logs_setup_otlp_endpoint_strip_and_host_coexistence() -> None:
+def test_metrics_setup_otlp_endpoint_strip() -> None:
     with patch.dict(os.environ, {}, clear=True):
         with patch.object(sdk_mod, "_activate_instrumentors", return_value=[]):
             bkm_llm_sdk.init(
@@ -176,7 +157,6 @@ def test_metrics_and_logs_setup_otlp_endpoint_strip_and_host_coexistence() -> No
                 endpoint="http://127.0.0.1:4318/v1/traces",
                 api_key="tok-m",
                 enable_metrics=True,
-                enable_logs=True,
             )
         try:
             mp = metrics.get_meter_provider()
@@ -186,48 +166,11 @@ def test_metrics_and_logs_setup_otlp_endpoint_strip_and_host_coexistence() -> No
             m_exp = reader._exporter
             assert m_exp._endpoint == "http://127.0.0.1:4318/v1/metrics"  # type: ignore[attr-defined]
             assert m_exp._client._headers.get("x-bk-token") == "tok-m"  # type: ignore[attr-defined]
-
-            lp = _logs.get_logger_provider()
-            assert isinstance(lp, LoggerProvider)
         finally:
             bkm_llm_sdk.shutdown()
 
 
-def test_logs_warning_free_and_internal_log_filter() -> None:
-    flt = _OtelInternalLogFilter()
-    assert flt.filter(logging.LogRecord("app.biz", logging.INFO, "", 0, "ok", (), None)) is True
-    assert flt.filter(logging.LogRecord("opentelemetry.exporter", logging.WARNING, "", 0, "drop", (), None)) is False
-    assert flt.filter(logging.LogRecord("bkm_llm_sdk.sdk", logging.INFO, "", 0, "drop", (), None)) is False
-
-    tok = context.attach(context.set_value(_SUPPRESS_INSTRUMENTATION_KEY, True))
-    try:
-        assert flt.filter(logging.LogRecord("app.biz", logging.INFO, "", 0, "suppressed", (), None)) is False
-    finally:
-        context.detach(tok)
-
-    mem_spans = InMemorySpanExporter()
-    mem_logs = InMemoryLogRecordExporter()
-    mem_metrics = InMemoryMetricReader()
-    _init_patched(
-        span_exporter=mem_spans,
-        metric_reader=mem_metrics,
-        log_exporter=mem_logs,
-        service_name="logs-app",
-        enable_metrics=True,
-        enable_logs=True,
-    )
-    try:
-        biz_logger = logging.getLogger("biz.service")
-        biz_logger.setLevel(logging.INFO)
-        biz_logger.info("hello-otel-log")
-        assert bkm_llm_sdk.force_flush() is True
-    finally:
-        bkm_llm_sdk.shutdown()
-
-    assert any("hello-otel-log" in str(r.log_record.body) for r in mem_logs.get_finished_logs())
-
-
-def test_logs_and_metrics_exporter_cleanup_on_processor_errors() -> None:
+def test_metrics_exporter_cleanup_on_reader_error() -> None:
     closed: list[str] = []
 
     class FakeExporter:
@@ -242,14 +185,12 @@ def test_logs_and_metrics_exporter_cleanup_on_processor_errors() -> None:
         patch.object(sdk_mod, "_build_otlp_exporter", return_value=InMemorySpanExporter()),
         patch.object(sdk_mod, "BatchSpanProcessor", SimpleSpanProcessor),
         patch.object(sdk_mod, "_build_otlp_metric_exporter", return_value=FakeExporter("metric")),
-        patch.object(sdk_mod, "_build_otlp_log_exporter", return_value=FakeExporter("log")),
         patch.object(sdk_mod, "PeriodicExportingMetricReader", side_effect=RuntimeError("reader boom")),
-        patch.object(sdk_mod, "BatchLogRecordProcessor", side_effect=RuntimeError("blrp boom")),
     ):
-        bkm_llm_sdk.init(service_name="cleanup-test", enable_metrics=True, enable_logs=True)
+        bkm_llm_sdk.init(service_name="cleanup-test", enable_metrics=True)
         bkm_llm_sdk.shutdown()
 
-    assert closed == ["metric", "log"]
+    assert closed == ["metric"]
 
 
 def test_trace_context_sync_async_nesting_and_custom_attributes() -> None:

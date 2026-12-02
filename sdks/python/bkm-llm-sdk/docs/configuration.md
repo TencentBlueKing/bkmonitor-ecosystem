@@ -11,7 +11,6 @@
 | `max_content_length` | `65536` | 单条属性与流式捕获字符截断上限 |
 | `headers` | `None` | 自定义上报请求头，支持字典或 `k=v,k2=v2` 字符串 |
 | `enable_metrics` | `True` | 是否上报 OTLP Metrics 指标 |
-| `enable_logs` | `False` | 设为 `True` 时启用 OTLP Logs 并桥接 Python `logging` |
 
 ## 0x02 会话与用户透传
 

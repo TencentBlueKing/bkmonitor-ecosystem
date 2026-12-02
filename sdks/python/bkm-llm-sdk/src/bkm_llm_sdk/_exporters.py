@@ -7,10 +7,8 @@ from collections.abc import Mapping
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
-from opentelemetry.exporter.otlp.proto.http._log_exporter import OTLPLogExporter
 from opentelemetry.exporter.otlp.proto.http.metric_exporter import OTLPMetricExporter
 from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
-from opentelemetry.sdk._logs.export import LogRecordExporter
 from opentelemetry.sdk.metrics.export import MetricExporter
 from opentelemetry.sdk.trace.export import SpanExporter
 from opentelemetry.util.re import parse_env_headers
@@ -119,21 +117,6 @@ def _build_otlp_metric_exporter(
         exporter_cls=OTLPMetricExporter,
         signal="METRICS",
         signal_path="/v1/metrics",
-        endpoint=endpoint,
-        api_key=api_key,
-        headers=headers,
-    )
-
-
-def _build_otlp_log_exporter(
-    endpoint: str | None,
-    api_key: str | None,
-    headers: Mapping[str, str] | str | None = None,
-) -> LogRecordExporter:
-    return _build_otlp_signal_exporter(
-        exporter_cls=OTLPLogExporter,
-        signal="LOGS",
-        signal_path="/v1/logs",
         endpoint=endpoint,
         api_key=api_key,
         headers=headers,
