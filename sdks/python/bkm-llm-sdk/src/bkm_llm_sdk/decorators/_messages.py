@@ -217,13 +217,9 @@ def _apply_llm_meta(invocation: LLMInvocation, obj: Any, *, backfill_request_mod
 
     p_details = _extract_attr(usage, "prompt_tokens_details") or _extract_attr(usage, "input_tokens_details")
     cache_read = _safe_int(_extract_attr(p_details, "cached_tokens"))
-    if cache_read is None:
-        cache_read = _safe_int(_extract_attr(usage, "cache_read_input_tokens"))
     if cache_read is not None:
         invocation.usage_cache_read_input_tokens = cache_read
     cache_create = _safe_int(_extract_attr(p_details, "cache_creation_tokens"))
-    if cache_create is None:
-        cache_create = _safe_int(_extract_attr(usage, "cache_creation_input_tokens"))
     if cache_create is not None:
         invocation.usage_cache_creation_input_tokens = cache_create
     c_details = _extract_attr(usage, "completion_tokens_details")
