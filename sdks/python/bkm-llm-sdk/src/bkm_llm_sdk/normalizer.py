@@ -167,6 +167,40 @@ def _truncate_messages_json(raw: str, limit: int) -> str | None:
     return None
 
 
+def _trim_json_value(val: Any, remaining: list[int]) -> Any:
+    if isinstance(val, str):
+        take = min(len(val), remaining[0])
+        remaining[0] -= take
+        return val[:take]
+    if isinstance(val, dict):
+        return {k: _trim_json_value(v, remaining) for k, v in val.items()}
+    if isinstance(val, list):
+        return [_trim_json_value(item, remaining) for item in val]
+    return val
+
+
+def _truncate_json_or_text(raw: str, limit: int) -> str | None:
+    """Truncate JSON string preserving valid JSON (or omit if shell won't fit); slice plain text."""
+    if len(raw) <= limit:
+        return raw
+    try:
+        parsed = json.loads(raw)
+    except (TypeError, ValueError):
+        return raw[:limit]
+    if not isinstance(parsed, dict | list):
+        return raw[:limit]
+    shell_len = len(_dump_compact(_trim_json_value(parsed, [0])))
+    if shell_len > limit:
+        return None
+    budget = limit - shell_len
+    for _ in range(3):
+        encoded = _dump_compact(_trim_json_value(parsed, [max(0, budget)]))
+        if len(encoded) <= limit:
+            return encoded
+        budget -= len(encoded) - limit
+    return None
+
+
 def _apply_content_length_limit(out: dict[str, Any], limit: int) -> None:
     for key in _JSON_MESSAGE_KEYS:
         val = out.get(key)
@@ -179,7 +213,11 @@ def _apply_content_length_limit(out: dict[str, Any], limit: int) -> None:
     for key in _STRING_CONTENT_KEYS:
         val = out.get(key)
         if isinstance(val, str) and len(val) > limit:
-            out[key] = val[:limit]
+            truncated = _truncate_json_or_text(val, limit)
+            if truncated is None:
+                out.pop(key, None)
+            else:
+                out[key] = truncated
 
 
 def _normalize_finish_reasons_attr(out: dict[str, Any]) -> None:

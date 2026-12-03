@@ -20,7 +20,7 @@ import sys
 import threading
 from collections.abc import Mapping
 from importlib.metadata import entry_points
-from typing import Any
+from typing import Any, TypedDict
 
 from opentelemetry import _logs, metrics, trace
 from opentelemetry import context as otel_context
@@ -44,7 +44,31 @@ from ._exporters import (
 from .decorators._state import _CONTEXT_ATTRIBUTES_KEY
 from .normalizer import BkGenAiSpanExporter
 
-__all__ = ["init", "force_flush", "shutdown", "trace_context"]
+
+class TraceExporterConfig(TypedDict, total=False):
+    capture_content: bool
+    max_content_length: int | None
+    max_export_batch_size: int | None
+
+
+class TracesConfig(TypedDict, total=False):
+    enabled: bool
+    exporter: TraceExporterConfig
+
+
+class SignalConfig(TypedDict, total=False):
+    enabled: bool
+
+
+__all__ = [
+    "SignalConfig",
+    "TraceExporterConfig",
+    "TracesConfig",
+    "force_flush",
+    "init",
+    "shutdown",
+    "trace_context",
+]
 
 logger = logging.getLogger(__name__)
 
@@ -54,6 +78,8 @@ _TRACER_PROVIDER: Any = None
 _TRACER_OWNED = False
 _ATTACHED_PROCESSORS: list[SpanProcessor] = []
 _SHUTDOWN_TRACER_PROVIDER: Any = None
+_SHUTDOWN_LOGGER_PROVIDER: Any = None
+_SHUTDOWN_METER_PROVIDER: Any = None
 _METER_PROVIDER: Any = None
 _LOGGER_PROVIDER: Any = None
 _GENAI_PATCHES: list[tuple[Any, str, Any]] = []
@@ -247,6 +273,7 @@ def _patch_langchain_cache_tokens() -> None:
         return orig_on_llm_end(self, run)
 
     _wrapped_on_llm_end._bkm_cache_patched = True  # type: ignore[attr-defined]
+    _GENAI_PATCHES.append((LoongsuiteTracer, "_on_llm_end", orig_on_llm_end))
     LoongsuiteTracer._on_llm_end = _wrapped_on_llm_end
 
 
@@ -279,22 +306,58 @@ def _activate_instrumentors() -> list[str]:
     return activated
 
 
-def _parse_signal_enabled(cfg: Mapping[str, Any] | None) -> bool:
-    return bool(cfg.get("enabled", True)) if isinstance(cfg, Mapping) else True
+_TRACES_KEYS = frozenset({"enabled", "exporter"})
+_TRACE_EXPORTER_KEYS = frozenset({"capture_content", "max_content_length", "max_export_batch_size"})
+_SIGNAL_KEYS = frozenset({"enabled"})
 
 
-def _positive_int(val: Any) -> int | None:
-    return val if (isinstance(val, int) and not isinstance(val, bool) and val > 0) else None
+def _warn_unknown_keys(section: str, cfg: Mapping[str, Any], allowed: frozenset[str]) -> None:
+    unknown = sorted(set(cfg.keys()) - allowed)
+    if unknown:
+        logger.warning("Unknown key(s) in %s config ignored: %s", section, ", ".join(unknown))
+
+
+def _parse_bool_flag(section: str, cfg: Mapping[str, Any], key: str, default: bool = True) -> bool:
+    if key not in cfg or cfg[key] is None:
+        return default
+    val = cfg[key]
+    if isinstance(val, bool):
+        return val
+    logger.warning("Expected bool for %s.%s, got %s; using default %s.", section, key, type(val).__name__, default)
+    return default
+
+
+def _parse_signal_enabled(section: str, cfg: Mapping[str, Any] | None, allowed: frozenset[str]) -> bool:
+    if cfg is None:
+        return True
+    if not isinstance(cfg, Mapping):
+        logger.warning("Expected mapping for %s config, got %s; using default.", section, type(cfg).__name__)
+        return True
+    _warn_unknown_keys(section, cfg, allowed)
+    return _parse_bool_flag(section, cfg, "enabled", True)
+
+
+def _positive_int(section: str, key: str, val: Any) -> int | None:
+    if val is None:
+        return None
+    if isinstance(val, int) and not isinstance(val, bool) and val > 0:
+        return val
+    logger.warning("Expected positive int for %s.%s, got %r; ignoring.", section, key, val)
+    return None
 
 
 def _parse_trace_exporter_cfg(traces: Mapping[str, Any] | None) -> tuple[bool, int | None, int | None]:
     exp = traces.get("exporter") if isinstance(traces, Mapping) else None
-    if not isinstance(exp, Mapping):
+    if exp is None:
         return True, None, None
+    if not isinstance(exp, Mapping):
+        logger.warning("Expected mapping for traces.exporter, got %s; using defaults.", type(exp).__name__)
+        return True, None, None
+    _warn_unknown_keys("traces.exporter", exp, _TRACE_EXPORTER_KEYS)
     return (
-        bool(exp.get("capture_content", True)),
-        _positive_int(exp.get("max_content_length")),
-        _positive_int(exp.get("max_export_batch_size")),
+        _parse_bool_flag("traces.exporter", exp, "capture_content", True),
+        _positive_int("traces.exporter", "max_content_length", exp.get("max_content_length")),
+        _positive_int("traces.exporter", "max_export_batch_size", exp.get("max_export_batch_size")),
     )
 
 
@@ -398,6 +461,19 @@ def _setup_metrics(
         return None
 
 
+def _has_shutdown_provider(traces_enabled: bool, logs_enabled: bool, metrics_enabled: bool) -> bool:
+    checks = (
+        (traces_enabled, trace.get_tracer_provider(), _SHUTDOWN_TRACER_PROVIDER, "TracerProvider"),
+        (logs_enabled, _logs.get_logger_provider(), _SHUTDOWN_LOGGER_PROVIDER, "LoggerProvider"),
+        (metrics_enabled, metrics.get_meter_provider(), _SHUTDOWN_METER_PROVIDER, "MeterProvider"),
+    )
+    for req_enabled, current, closed, label in checks:
+        if req_enabled and closed is not None and current is closed:
+            logger.warning("Global OpenTelemetry %s was already shut down; use force_flush() instead.", label)
+            return True
+    return False
+
+
 def init(
     service_name: str | None = None,
     endpoint: str | None = None,
@@ -405,9 +481,9 @@ def init(
     *,
     enabled: bool = True,
     headers: Mapping[str, str] | str | None = None,
-    traces: Mapping[str, Any] | None = None,
-    logs: Mapping[str, Any] | None = None,
-    metrics: Mapping[str, Any] | None = None,
+    traces: TracesConfig | Mapping[str, Any] | None = None,
+    logs: SignalConfig | Mapping[str, Any] | None = None,
+    metrics: SignalConfig | Mapping[str, Any] | None = None,
 ) -> list[str]:
     """Initialize BlueKing Monitor OTel providers (Traces, Logs, Metrics) and auto-instrument GenAI frameworks."""
     global _INITIALIZED, _TRACER_PROVIDER, _TRACER_OWNED, _ATTACHED_PROCESSORS
@@ -417,15 +493,15 @@ def init(
         if not enabled or _INITIALIZED:
             return []
 
-        if trace.get_tracer_provider() is _SHUTDOWN_TRACER_PROVIDER and _SHUTDOWN_TRACER_PROVIDER is not None:
-            logger.warning("Global OpenTelemetry TracerProvider was already shut down; use force_flush() instead.")
+        traces_enabled = _parse_signal_enabled("traces", traces, _TRACES_KEYS)
+        logs_enabled = _parse_signal_enabled("logs", logs, _SIGNAL_KEYS)
+        metrics_enabled = _parse_signal_enabled("metrics", metrics, _SIGNAL_KEYS)
+        if not (traces_enabled or logs_enabled or metrics_enabled):
+            return []
+        if _has_shutdown_provider(traces_enabled, logs_enabled, metrics_enabled):
             return []
 
-        traces_enabled = _parse_signal_enabled(traces)
-        logs_enabled = _parse_signal_enabled(logs)
-        metrics_enabled = _parse_signal_enabled(metrics)
         capture_content, content_limit, batch_size = _parse_trace_exporter_cfg(traces)
-
         explicit_ep = _clean_str(endpoint)
         explicit_key = _clean_str(api_key)
         resource = _build_resource(_clean_str(service_name))
@@ -480,7 +556,8 @@ def force_flush(timeout_millis: int = 30000) -> bool:
 def shutdown() -> None:
     """Flush and shut down SDK-managed tracing, logs, and metrics resources without closing host providers."""
     global _INITIALIZED, _TRACER_PROVIDER, _TRACER_OWNED, _ATTACHED_PROCESSORS
-    global _SHUTDOWN_TRACER_PROVIDER, _METER_PROVIDER, _LOGGER_PROVIDER
+    global _SHUTDOWN_TRACER_PROVIDER, _SHUTDOWN_LOGGER_PROVIDER, _SHUTDOWN_METER_PROVIDER
+    global _METER_PROVIDER, _LOGGER_PROVIDER
 
     with _INIT_LOCK:
         tp, tp_owned, procs = _TRACER_PROVIDER, _TRACER_OWNED, list(_ATTACHED_PROCESSORS)
@@ -490,6 +567,10 @@ def shutdown() -> None:
         _METER_PROVIDER, _LOGGER_PROVIDER = None, None
         if tp is not None and tp_owned:
             _SHUTDOWN_TRACER_PROVIDER = tp
+        if lp is not None:
+            _SHUTDOWN_LOGGER_PROVIDER = lp
+        if mp is not None:
+            _SHUTDOWN_METER_PROVIDER = mp
         _restore_loongsuite_capture_policy()
         _decorators._reset_runtime_config()
 

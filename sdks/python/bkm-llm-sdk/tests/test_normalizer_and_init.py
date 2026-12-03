@@ -399,6 +399,42 @@ def test_max_content_length_preserves_valid_json_or_omits() -> None:
     tiny = normalize_attributes({"gen_ai.input.messages": big_msg}, max_content_length=20)
     assert "gen_ai.input.messages" not in tiny
 
+    # Tool arguments JSON also stays valid JSON after truncation (or omitted if too small)
+    tool_args = json.dumps({"city": "北京", "note": "x" * 200}, ensure_ascii=False, separators=(",", ":"))
+    norm_tool = normalize_attributes({"gen_ai.tool.call.arguments": tool_args}, max_content_length=50)
+    assert len(norm_tool["gen_ai.tool.call.arguments"]) <= 50
+    assert json.loads(norm_tool["gen_ai.tool.call.arguments"])["city"] == "北京"
+    tiny_tool = normalize_attributes({"gen_ai.tool.call.arguments": tool_args}, max_content_length=10)
+    assert "gen_ai.tool.call.arguments" not in tiny_tool
+
+
+def test_native_compression_all_disabled_and_config_validation(caplog) -> None:
+    """Compression delegates to OTel env, all-disabled signals are no-op, unknown keys warn."""
+    from bkm_llm_sdk._exporters import _build_otlp_exporter
+
+    with patch.dict(os.environ, {"OTEL_EXPORTER_OTLP_COMPRESSION": "none"}, clear=True):
+        exp = _build_otlp_exporter(None, None, None)
+        assert exp._compression.value == "none"  # type: ignore[attr-defined]
+        exp.shutdown()
+
+    # All 3 signals disabled -> no-op, zero patches
+    assert bkm_llm_sdk.init(traces={"enabled": False}, logs={"enabled": False}, metrics={"enabled": False}) == []
+    assert sdk_mod._INITIALIZED is False
+    assert sdk_mod._GENAI_PATCHES == []
+
+    # Unknown keys & non-bool warn clearly
+    mem = InMemorySpanExporter()
+    with caplog.at_level("WARNING", logger="bkm_llm_sdk.sdk"):
+        _init_patched(
+            span_exporter=mem,
+            traces={"enabled": True, "capture_content": False, "exporter": {"max_batch_size": 10}},
+            logs={"enabled": False},
+            metrics={"enabled": False},
+        )
+        bkm_llm_sdk.shutdown()
+    assert "Unknown key(s) in traces config" in caplog.text
+    assert "Unknown key(s) in traces.exporter config" in caplog.text
+
 
 def test_extract_langchain_cache_tokens() -> None:
     run1 = SimpleNamespace(outputs={"llm_output": {"token_usage": {"prompt_tokens_details": {"cached_tokens": 40}}}})

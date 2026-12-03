@@ -14,7 +14,6 @@ from collections.abc import Mapping
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
-from opentelemetry.exporter.otlp.proto.http import Compression
 from opentelemetry.exporter.otlp.proto.http._log_exporter import OTLPLogExporter
 from opentelemetry.exporter.otlp.proto.http.metric_exporter import OTLPMetricExporter
 from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
@@ -74,7 +73,7 @@ def _build_otlp_signal_exporter(
     api_key: str | None,
     headers: Mapping[str, str] | str | None = None,
 ) -> Any:
-    kwargs: dict[str, Any] = {"compression": Compression.Gzip}
+    kwargs: dict[str, Any] = {}
     cleaned_ep = _clean_str(endpoint)
     if cleaned_ep:
         kwargs["endpoint"] = _append_http_signal_path(cleaned_ep, signal_path)

@@ -27,6 +27,9 @@ bkm_llm_sdk.init(
 
 | 配置项 | 默认值 | 说明 |
 | --- | --- | --- |
+| `service_name` | `None` | 服务名；省略时沿用 OTel 资源服务名，缺省为 `bkmonitor-llm-agent` |
+| `endpoint` | `None` | OTLP HTTP 上报地址；省略时交由 OTLP Exporter 原生配置处理 |
+| `api_key` | `None` | 蓝鲸应用 Token；传入时补充 `x-bk-token` 请求头 |
 | `enabled` | `True` | 总开关，设为 `False` 时跳过所有初始化 |
 | `headers` | `None` | 自定义上报请求头，支持字典或 `k=v,k2=v2` 字符串（三路信号共用） |
 | `traces.enabled` | `True` | 是否开启链路导出 |

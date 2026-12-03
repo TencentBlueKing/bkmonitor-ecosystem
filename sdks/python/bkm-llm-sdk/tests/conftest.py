@@ -22,6 +22,8 @@ def reset_otel_tracer_provider() -> None:
     yield
     bkm_llm_sdk.shutdown()
     sdk_mod._SHUTDOWN_TRACER_PROVIDER = None
+    sdk_mod._SHUTDOWN_LOGGER_PROVIDER = None
+    sdk_mod._SHUTDOWN_METER_PROVIDER = None
     trace._TRACER_PROVIDER = None
     trace._TRACER_PROVIDER_SET_ONCE._done = False
     metrics._internal._METER_PROVIDER = None

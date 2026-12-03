@@ -13,12 +13,15 @@ from __future__ import annotations
 from . import decorators
 from .decorators import agent, annotate, chain, embedding, llm, task, tool
 from .normalizer import BkGenAiSpanExporter, normalize_attributes
-from .sdk import force_flush, init, shutdown, trace_context
+from .sdk import SignalConfig, TraceExporterConfig, TracesConfig, force_flush, init, shutdown, trace_context
 
 __version__ = "0.2.4"
 
 __all__ = [
     "BkGenAiSpanExporter",
+    "SignalConfig",
+    "TraceExporterConfig",
+    "TracesConfig",
     "__version__",
     "agent",
     "annotate",
