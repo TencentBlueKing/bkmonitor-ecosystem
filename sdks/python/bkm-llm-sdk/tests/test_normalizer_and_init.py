@@ -407,6 +407,20 @@ def test_max_content_length_preserves_valid_json_or_omits() -> None:
     tiny_tool = normalize_attributes({"gen_ai.tool.call.arguments": tool_args}, max_content_length=10)
     assert "gen_ai.tool.call.arguments" not in tiny_tool
 
+    # Nested dict tool_call.arguments inside gen_ai.output.messages stays valid JSON instead of dropping
+    nested_msg = json.dumps(
+        [{"role": "assistant", "parts": [{"type": "tool_call", "arguments": {"city": "北京", "note": "z" * 300}}]}],
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
+    norm_nested = normalize_attributes(
+        {"gen_ai.output.messages": nested_msg, "gcp.vertex.agent.llm_request": "q" * 500},
+        max_content_length=128,
+    )
+    assert len(norm_nested["gen_ai.output.messages"]) <= 128
+    assert json.loads(norm_nested["gen_ai.output.messages"])[0]["parts"][0]["arguments"]["city"] == "北京"
+    assert len(norm_nested["gcp.vertex.agent.llm_request"]) == 128
+
 
 def test_native_compression_all_disabled_and_config_validation(caplog) -> None:
     """Compression delegates to OTel env, all-disabled signals are no-op, unknown keys warn."""

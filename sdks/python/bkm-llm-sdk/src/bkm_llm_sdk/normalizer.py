@@ -44,15 +44,15 @@ _TARGET_NORMALIZE_KEYS = frozenset(
     }
 )
 _JSON_MESSAGE_KEYS = ("gen_ai.input.messages", "gen_ai.output.messages", "gen_ai.system_instructions")
-_STRING_CONTENT_KEYS = ("gen_ai.tool.call.arguments", "gen_ai.tool.call.result")
-_CONTENT_CAPTURE_KEYS = (
-    *_JSON_MESSAGE_KEYS,
-    *_STRING_CONTENT_KEYS,
+_STRING_CONTENT_KEYS = (
+    "gen_ai.tool.call.arguments",
+    "gen_ai.tool.call.result",
     "gcp.vertex.agent.llm_request",
     "gcp.vertex.agent.llm_response",
     "gcp.vertex.agent.tool_call_args",
     "gcp.vertex.agent.tool_response",
 )
+_CONTENT_CAPTURE_KEYS = (*_JSON_MESSAGE_KEYS, *_STRING_CONTENT_KEYS)
 _TRUNCATE_TEXT_FIELDS = ("content", "text", "arguments", "response")
 _VALID_TOOL_TYPES = frozenset({"function", "extension", "datastore"})
 _FINISH_REASON_MAP: dict[str, str] = {
@@ -119,10 +119,8 @@ def _trim_dict_fields(obj: dict[str, Any], remaining: list[int]) -> dict[str, An
     out = dict(obj)
     for field in _TRUNCATE_TEXT_FIELDS:
         val = out.get(field)
-        if isinstance(val, str):
-            take = min(len(val), remaining[0])
-            out[field] = val[:take]
-            remaining[0] -= take
+        if isinstance(val, str | dict | list):
+            out[field] = _trim_json_value(val, remaining)
     parts = out.get("parts")
     if isinstance(parts, list):
         out["parts"] = [_trim_dict_fields(p, remaining) if isinstance(p, dict) else p for p in parts]

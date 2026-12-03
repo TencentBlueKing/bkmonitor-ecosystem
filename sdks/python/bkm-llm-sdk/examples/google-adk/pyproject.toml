@@ -4,7 +4,7 @@ version = "0.1.0"
 requires-python = ">=3.10"
 dependencies = [
     "bkm-llm-sdk[google-adk]",
-    "google-adk>=0.1.0",
+    "google-adk>=1.0.0",
     "litellm>=1.50.0",
 ]
 

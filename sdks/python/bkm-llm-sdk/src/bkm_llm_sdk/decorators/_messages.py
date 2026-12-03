@@ -27,7 +27,7 @@ from opentelemetry.util.genai.types import (
     ToolCallResponse,
 )
 
-from ._state import _enum_or_str, _get_field, _safe_int, _safe_json
+from ._state import _enum_or_str, _get_field, _safe_int, _safe_json, _safe_str
 
 _TOOL_CALL_ID_PARAMS = ("tool_call_id", "call_id")
 _AGENT_INPUT_KEYS = ("prompt", "query", "question", "input", "message", "text", "content", "messages")
@@ -77,8 +77,8 @@ def _json_safe(value: Any) -> Any:
     if value is None or isinstance(value, bool | int | float | str):
         return value
     try:
-        return json.loads(json.dumps(value, ensure_ascii=False, default=str))
-    except (TypeError, ValueError):
+        return json.loads(json.dumps(value, ensure_ascii=False, default=_safe_str))
+    except Exception:
         return _safe_json(value)
 
 
@@ -192,7 +192,9 @@ def _populate_llm_input(invocation: LLMInvocation, bound_args: dict[str, Any], *
     if raw_msgs is None:
         raw_msgs = _select_agent_input(bound_args)
     input_msgs, sys_parts = _to_input_messages(raw_msgs)
-    system_arg = bound_args.get("system") or bound_args.get("system_prompt")
+    system_arg = bound_args.get("system")
+    if system_arg is None:
+        system_arg = bound_args.get("system_prompt")
     if system_arg is not None:
         sys_parts = _extract_content_parts(system_arg) + sys_parts
     invocation.input_messages = input_msgs
@@ -279,7 +281,7 @@ def _chunk_has_new_output(chunk: Any) -> bool:
     raw_choices = _get_field(chunk, "choices")
     if raw_choices is not None:
         return any(_choice_has_output(c) for c in (_as_list(raw_choices) or []))
-    if _get_field(chunk, "usage") is not None and _get_field(chunk, "content") is None:
+    if _get_field(chunk, "usage") is not None and _get_field(chunk, "content") in (None, ""):
         return _get_field(chunk, "text") not in (None, "")
     return True
 

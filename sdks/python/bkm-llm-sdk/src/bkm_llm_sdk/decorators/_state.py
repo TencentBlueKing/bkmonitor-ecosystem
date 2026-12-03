@@ -110,7 +110,7 @@ def _enum_or_str(value: Any) -> str | None:
         return None
     if isinstance(value, Enum):
         value = value.value
-    return (value if isinstance(value, str) else str(value)) or None
+    return (value if isinstance(value, str) else _safe_str(value)) or None
 
 
 def _get_field(obj: Any, key: str, default: Any = None) -> Any:

@@ -4,7 +4,7 @@ version = "0.1.0"
 requires-python = ">=3.10"
 dependencies = [
     "bkm-llm-sdk[litellm]",
-    "litellm>=1.50.0",
+    "litellm>=1.60.0",
 ]
 
 [tool.uv.sources]

@@ -361,6 +361,32 @@ def _parse_trace_exporter_cfg(traces: Mapping[str, Any] | None) -> tuple[bool, i
     )
 
 
+def _build_trace_processors(
+    explicit_ep: str | None,
+    explicit_key: str | None,
+    headers: Mapping[str, str] | str | None,
+    *,
+    need_export: bool,
+    capture_content: bool,
+    max_content_length: int | None,
+    max_export_batch_size: int | None,
+) -> list[SpanProcessor]:
+    procs: list[SpanProcessor] = [
+        BaggageSpanProcessor(_default_baggage_predicate),
+        _ContextAttributesSpanProcessor(),
+    ]
+    if need_export:
+        span_exporter = _build_otlp_exporter(endpoint=explicit_ep, api_key=explicit_key, headers=headers)
+        wrapped = BkGenAiSpanExporter(
+            span_exporter, capture_content=capture_content, max_content_length=max_content_length
+        )
+        bsp_kwargs: dict[str, Any] = (
+            {"max_export_batch_size": max_export_batch_size} if max_export_batch_size is not None else {}
+        )
+        procs.append(BatchSpanProcessor(wrapped, **bsp_kwargs))
+    return procs
+
+
 def _setup_traces(
     resource: Resource,
     explicit_ep: str | None,
@@ -379,31 +405,36 @@ def _setup_traces(
         )
         return None, False, []
 
-    procs: list[SpanProcessor] = [
-        BaggageSpanProcessor(_default_baggage_predicate),
-        _ContextAttributesSpanProcessor(),
-    ]
     explicit_export = explicit_ep is not None or explicit_key is not None or headers is not None
-    if is_proxy or explicit_export:
-        span_exporter = _build_otlp_exporter(endpoint=explicit_ep, api_key=explicit_key, headers=headers)
-        wrapped = BkGenAiSpanExporter(
-            span_exporter, capture_content=capture_content, max_content_length=max_content_length
+    procs: list[SpanProcessor] = []
+    try:
+        procs = _build_trace_processors(
+            explicit_ep,
+            explicit_key,
+            headers,
+            need_export=is_proxy or explicit_export,
+            capture_content=capture_content,
+            max_content_length=max_content_length,
+            max_export_batch_size=max_export_batch_size,
         )
-        bsp_kwargs: dict[str, Any] = (
-            {"max_export_batch_size": max_export_batch_size} if max_export_batch_size is not None else {}
-        )
-        procs.append(BatchSpanProcessor(wrapped, **bsp_kwargs))
-
-    if is_proxy:
-        tp = TracerProvider(resource=resource)
+        if is_proxy:
+            tp = TracerProvider(resource=resource)
+            for proc in procs:
+                tp.add_span_processor(proc)
+            trace.set_tracer_provider(tp)
+            return tp, True, procs
         for proc in procs:
-            tp.add_span_processor(proc)
-        trace.set_tracer_provider(tp)
-        return tp, True, procs
-    for proc in procs:
-        existing_tp.add_span_processor(proc)  # type: ignore[attr-defined]
-    logger.info("Detected existing OpenTelemetry TracerProvider; attached bkm-llm-sdk span processors.")
-    return existing_tp, False, procs
+            existing_tp.add_span_processor(proc)  # type: ignore[attr-defined]
+        logger.info("Detected existing OpenTelemetry TracerProvider; attached bkm-llm-sdk span processors.")
+        return existing_tp, False, procs
+    except Exception as exc:
+        for proc in procs:
+            try:
+                proc.shutdown()
+            except Exception:
+                pass
+        logger.warning("Failed to initialize OTel TracerProvider (failing open): %s", exc)
+        return None, False, []
 
 
 def _setup_logs(

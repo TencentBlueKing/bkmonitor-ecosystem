@@ -39,7 +39,7 @@ cp .env.example .env.local
 使用 `uv` 在对应示例目录直接运行（命令自动加载 `examples/.env.local`）：
 
 ```bash
-cd examples/langchain
+cd langchain
 uv run --env-file ../.env.local main.py
 ```
 

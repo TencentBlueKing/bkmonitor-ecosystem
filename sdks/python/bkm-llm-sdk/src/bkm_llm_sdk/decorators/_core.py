@@ -49,9 +49,11 @@ from ._state import (
     IdentityValue,
     _clean_identity_str,
     _consume_annotated_fields,
+    _enum_or_str,
     _mark_annotated_fields,
     _merge_context_attributes,
     _safe_json,
+    _safe_str,
 )
 
 logger = logging.getLogger("bkm_llm_sdk.decorators")
@@ -234,7 +236,9 @@ def _build_spec(
 def _pop_tool_call_id(spec: _CallSpec, bound: dict[str, Any]) -> tuple[str | None, dict[str, Any]]:
     if not spec.tool_id_params:
         return None, bound
-    tool_call_id = next((str(bound[p]) for p in spec.tool_id_params if bound.get(p) not in (None, "")), None)
+    tool_call_id = next(
+        (_safe_str(bound[p]) for p in spec.tool_id_params if bound.get(p) is not None and bound.get(p) != ""), None
+    )
     return tool_call_id, {k: v for k, v in bound.items() if k not in spec.tool_id_params}
 
 
@@ -278,7 +282,7 @@ def _start_handler_call(
         )
         handler.start_execute_tool(inv_tl, context=parent_ctx)
         return _CallState(handler, inv_tl, inv_tl.span, context.get_current(), None)
-    explicit_model = spec.model or (str(bound.get("model")) if bound.get("model") else None)
+    explicit_model = spec.model or _enum_or_str(bound.get("model"))
     inv_emb = EmbeddingInvocation(
         request_model=explicit_model,  # type: ignore[arg-type]
         provider=spec.provider,

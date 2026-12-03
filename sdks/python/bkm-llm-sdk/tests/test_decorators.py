@@ -607,3 +607,52 @@ def test_llm_without_model_omits_request_model_attribute() -> None:
     assert "gen_ai.request.model" not in spans[0].attributes
     assert spans[1].name == "chat route_fail"
     assert "gen_ai.request.model" not in spans[1].attributes
+
+
+def test_bad_str_and_bad_bool_fields_do_not_drop_usage_or_span() -> None:
+    """Field-level bad __str__/__bool__ fails open locally without losing valid sibling attributes."""
+
+    class BadStr:
+        def __str__(self) -> str:
+            raise RuntimeError("bad str")
+
+    class BadBool:
+        def __bool__(self) -> bool:
+            raise RuntimeError("bad bool")
+
+    mem = _init_mem()
+    try:
+
+        @llm(model="gpt-4o-mini", provider="openai")
+        def call_with_bad_fields(prompt: str, system: object = None) -> dict[str, object]:
+            return {
+                "model": "gpt-4o-mini",
+                "choices": [
+                    {
+                        "finish_reason": "tool_calls",
+                        "message": {
+                            "role": "assistant",
+                            "tool_calls": [
+                                {"id": "c1", "function": {"name": "fn", "arguments": {"bad": BadStr()}}},
+                            ],
+                        },
+                    }
+                ],
+                "usage": {"prompt_tokens": 50, "completion_tokens": 10},
+            }
+
+        @tool
+        def run_tool(x: str, tool_call_id: object = None) -> str:
+            return x
+
+        call_with_bad_fields("hi", system=BadBool())
+        run_tool("ok", tool_call_id=BadStr())
+    finally:
+        bkm_llm_sdk.shutdown()
+
+    spans = mem.get_finished_spans()
+    assert len(spans) == 2
+    assert spans[0].attributes["gen_ai.operation.name"] == "chat"
+    assert spans[0].attributes["gen_ai.usage.input_tokens"] == 50
+    assert spans[0].attributes["gen_ai.usage.output_tokens"] == 10
+    assert spans[1].attributes["gen_ai.operation.name"] == "execute_tool"
