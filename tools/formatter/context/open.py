@@ -487,6 +487,8 @@ class DocsAccessConfig(metaclass=base.FieldMeta):
                 "report_access": "#",
                 "Host_events": "#",
                 "Container_events": "#",
+                "TelemetryFieldDict": "#",
+                "rumSemanticConventions": "#",
             },
             "logs": {
                 "learn_search": "#",
