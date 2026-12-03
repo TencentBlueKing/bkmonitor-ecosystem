@@ -6,17 +6,19 @@
 # an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the
 # specific language governing permissions and limitations under the License.
 
-"""OTLP HTTP/Protobuf signal exporter builders delegating standard env vars to OTel SDK."""
+"""OTLP HTTP/Protobuf signal exporter builders delegating native OTel env vars to OTel SDK."""
 
 from __future__ import annotations
 
-import os
 from collections.abc import Mapping
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
+from opentelemetry.exporter.otlp.proto.http import Compression
+from opentelemetry.exporter.otlp.proto.http._log_exporter import OTLPLogExporter
 from opentelemetry.exporter.otlp.proto.http.metric_exporter import OTLPMetricExporter
 from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+from opentelemetry.sdk._logs.export import LogExporter
 from opentelemetry.sdk.metrics.export import MetricExporter
 from opentelemetry.sdk.trace.export import SpanExporter
 from opentelemetry.util.re import parse_env_headers
@@ -40,23 +42,16 @@ def _parse_headers(raw: Mapping[str, str] | str | None) -> list[tuple[str, str]]
     return []
 
 
-def _resolve_headers(
-    api_key: str | None, headers: Mapping[str, str] | str | None, *, signal: str = "TRACES"
-) -> dict[str, str] | None:
-    """Merge explicit api_key/headers with standard OTEL_EXPORTER_OTLP*_HEADERS; returns None if neither is set."""
+def _resolve_headers(api_key: str | None, headers: Mapping[str, str] | str | None) -> dict[str, str] | None:
+    """Resolve explicit caller headers and api_key without reading OTEL_EXPORTER_OTLP*_HEADERS."""
     cleaned_key = _clean_str(api_key)
     explicit = _parse_headers(headers)
     if not cleaned_key and not explicit:
         return None
     by_lower: dict[str, tuple[str, str]] = {}
-    for layer in (
-        _parse_headers(os.environ.get("OTEL_EXPORTER_OTLP_HEADERS")),
-        _parse_headers(os.environ.get(f"OTEL_EXPORTER_OTLP_{signal}_HEADERS")),
-        explicit,
-    ):
-        for k, v in layer:
-            by_lower[k.lower()] = (k, v)
-    if cleaned_key and not any(k.lower() == "x-bk-token" for k, _ in explicit):
+    for k, v in explicit:
+        by_lower[k.lower()] = (k, v)
+    if cleaned_key and "x-bk-token" not in by_lower:
         by_lower["x-bk-token"] = ("x-bk-token", cleaned_key)
     return dict(by_lower.values()) or None
 
@@ -72,23 +67,18 @@ def _append_http_signal_path(endpoint: str, signal_path: str) -> str:
     return urlunsplit((parts.scheme, parts.netloc, new_path, parts.query, parts.fragment))
 
 
-def _append_http_traces_path(endpoint: str) -> str:
-    return _append_http_signal_path(endpoint, "/v1/traces")
-
-
 def _build_otlp_signal_exporter(
     exporter_cls: type[Any],
-    signal: str,
     signal_path: str,
     endpoint: str | None,
     api_key: str | None,
     headers: Mapping[str, str] | str | None = None,
 ) -> Any:
-    kwargs: dict[str, Any] = {}
+    kwargs: dict[str, Any] = {"compression": Compression.Gzip}
     cleaned_ep = _clean_str(endpoint)
     if cleaned_ep:
         kwargs["endpoint"] = _append_http_signal_path(cleaned_ep, signal_path)
-    resolved_headers = _resolve_headers(api_key, headers, signal=signal)
+    resolved_headers = _resolve_headers(api_key, headers)
     if resolved_headers:
         kwargs["headers"] = resolved_headers
     return exporter_cls(**kwargs)
@@ -97,10 +87,16 @@ def _build_otlp_signal_exporter(
 def _build_otlp_exporter(
     endpoint: str | None, api_key: str | None, headers: Mapping[str, str] | str | None = None
 ) -> SpanExporter:
-    return _build_otlp_signal_exporter(OTLPSpanExporter, "TRACES", "/v1/traces", endpoint, api_key, headers)
+    return _build_otlp_signal_exporter(OTLPSpanExporter, "/v1/traces", endpoint, api_key, headers)
 
 
 def _build_otlp_metric_exporter(
     endpoint: str | None, api_key: str | None, headers: Mapping[str, str] | str | None = None
 ) -> MetricExporter:
-    return _build_otlp_signal_exporter(OTLPMetricExporter, "METRICS", "/v1/metrics", endpoint, api_key, headers)
+    return _build_otlp_signal_exporter(OTLPMetricExporter, "/v1/metrics", endpoint, api_key, headers)
+
+
+def _build_otlp_log_exporter(
+    endpoint: str | None, api_key: str | None, headers: Mapping[str, str] | str | None = None
+) -> LogExporter:
+    return _build_otlp_signal_exporter(OTLPLogExporter, "/v1/logs", endpoint, api_key, headers)

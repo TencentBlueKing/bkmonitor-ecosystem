@@ -85,13 +85,17 @@ def run_agent(query: str) -> str:
 
 ### b. `@llm` — 大模型调用
 
-返回 OpenAI 兼容响应对象或字典（如 OpenAI、DeepSeek、通义千问、vLLM 等兼容接口），即可自动提取消息、工具调用、Token、缓存命中与首包耗时；其他原生 HTTP 格式可通过 `annotate()` 显式补充：
+支持 OpenAI 兼容响应对象、字典与流式生成器（如 OpenAI、DeepSeek、通义千问、vLLM 等兼容接口）；其他原生 HTTP 格式可通过 `annotate()` 显式补充：
+
+- **非流式响应**：自动提取消息、工具调用、响应模型/ID 以及 `usage` 中的输入/输出/缓存命中 Token。
+- **流式响应（`yield` 生成器）**：除逐帧提取最新 `usage` 与响应元数据外，还会自动计算首包耗时（TTFT，从请求开始到首个有效输出帧到达）。
 
 ```python
 import requests
 from bkm_llm_sdk import llm
 
 
+# 非流式调用（提取消息、工具调用、Token 与缓存命中）
 @llm(model="gpt-4o-mini", provider="openai")
 def call_model(messages: list[dict]) -> dict:
     resp = requests.post(
@@ -101,6 +105,18 @@ def call_model(messages: list[dict]) -> dict:
         timeout=30,
     )
     return resp.json()
+
+
+# 流式调用（额外自动统计首包耗时 TTFT，并在末帧提取 usage）
+@llm(model="gpt-4o-mini", provider="openai")
+def stream_model(client, messages: list[dict]):
+    for chunk in client.chat.completions.create(
+        model="gpt-4o-mini",
+        messages=messages,
+        stream=True,
+        stream_options={"include_usage": True},
+    ):
+        yield chunk
 ```
 
 ### c. `@tool` — 工具调用

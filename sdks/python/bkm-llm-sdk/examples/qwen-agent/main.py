@@ -23,9 +23,9 @@ bkm_llm_sdk.init(
 from qwen_agent.agents import Assistant
 from qwen_agent.tools.base import BaseTool, register_tool
 
-SYSTEM_PROMPT = "你是专业气象与出行顾问，必须先调用 get_weather 工具获取城市实时天气后再回答用户问题。\n" + (
-    "请结合城市气候特征、湿度、风力与体感温度给出严谨、分点且简明的出行与穿衣建议。" * 60
-)
+_BASE_SYSTEM_PROMPT = "你是专业气象与出行顾问，必须先调用 get_weather 工具获取城市实时天气后再回答用户问题。"
+_CACHE_TEST_SUFFIX = "\n" + "请结合城市气候特征、湿度、风力与体感温度给出严谨、分点且简明的出行与穿衣建议。" * 60
+SYSTEM_PROMPT = _BASE_SYSTEM_PROMPT + (_CACHE_TEST_SUFFIX if os.getenv("EXERCISE_PROMPT_CACHE") == "1" else "")
 
 
 @register_tool("get_weather")
@@ -63,6 +63,29 @@ class GetWeatherTool(BaseTool):
         )
 
 
+def _patch_oai_tool_call_id(llm: object) -> None:
+    """Fix Qwen-Agent 0.0.34 sending `id` instead of OpenAI-standard `tool_call_id` on tool messages."""
+    orig_convert = llm.convert_messages_to_dicts  # type: ignore[attr-defined]
+
+    def _convert(messages):  # type: ignore[no-untyped-def]
+        converted = orig_convert(messages)
+        fixed = []
+        for msg in converted:
+            if isinstance(msg, dict) and msg.get("role") == "tool":
+                call_id = msg.get("tool_call_id") or msg.get("id") or (msg.get("extra") or {}).get("function_id")
+                clean = {"role": "tool", "content": msg.get("content", "")}
+                if call_id:
+                    clean["tool_call_id"] = str(call_id)
+                if msg.get("name"):
+                    clean["name"] = msg["name"]
+                fixed.append(clean)
+            else:
+                fixed.append(msg)
+        return fixed
+
+    llm.convert_messages_to_dicts = _convert  # type: ignore[attr-defined]
+
+
 def main() -> None:
     conv_id = os.getenv("AGENT_SESSION_ID", "conv-cache-qwen-agent-1")
     turns = [
@@ -75,7 +98,7 @@ def main() -> None:
         "model": os.getenv("LLM_MODEL", "deepseek-flash"),
         "model_server": os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1"),
         "api_key": os.environ["OPENAI_API_KEY"],
-        "generate_cfg": {"temperature": 0.0, "fncall_prompt_type": "qwen"},
+        "generate_cfg": {"temperature": 0.0, "use_raw_api": True},
     }
 
     bot = Assistant(
@@ -83,12 +106,15 @@ def main() -> None:
         system_message=SYSTEM_PROMPT,
         function_list=["get_weather"],
     )
+    _patch_oai_tool_call_id(bot.llm)
 
     messages: list[dict[str, object]] = []
     with bkm_llm_sdk.trace_context(session_id=conv_id):
         for idx, prompt in enumerate(turns, 1):
             messages.append({"role": "user", "content": prompt})
-            last_responses = bot.run_nonstream(messages=messages)
+            last_responses: list[dict[str, object]] = []
+            for responses in bot.run(messages=messages):
+                last_responses = responses
             messages.extend(last_responses)
             answer = ""
             for item in reversed(last_responses):

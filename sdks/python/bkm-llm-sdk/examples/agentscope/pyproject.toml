@@ -1,10 +1,10 @@
 [project]
 name = "weather-agent-agentscope"
 version = "0.1.0"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 dependencies = [
     "bkm-llm-sdk[agentscope]",
-    "agentscope>=1.0.0",
+    "agentscope>=2,<3",
 ]
 
 [tool.uv]

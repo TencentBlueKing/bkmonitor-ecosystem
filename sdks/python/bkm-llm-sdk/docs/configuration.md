@@ -1,16 +1,40 @@
 # 扩展配置
 
-`bkm_llm_sdk.init()` 常规接入只需传入 `service_name`、`endpoint` 和 `api_key`（也可通过标准 `OTEL_*` 环境变量配置），其余能力通过以下可选关键字参数按需调整。
+`bkm_llm_sdk.init()` 常规接入只需传入 `service_name`、`endpoint` 和 `api_key`，其余能力按 `traces`、`logs`、`metrics` 分组按需配置。省略任意信号配置或其 `enabled` 字段时，默认全部开启。
 
-## 0x01 `init()` 常用可选参数
+## 0x01 `init()` 分组配置
 
-| 参数 | 默认值 | 说明 |
+```python
+import bkm_llm_sdk
+
+bkm_llm_sdk.init(
+    service_name="weather-agent",  # 默认 None，沿用 OTel 资源服务名，缺省为 bkmonitor-llm-agent
+    endpoint="http://<bk-collector-host>:4318",  # 默认 None，交由 OTLP Exporter 原生配置处理
+    api_key="<蓝鲸应用 Token>",  # 默认 None，传入时补充 x-bk-token 请求头
+    headers={"X-Route": "staging"},  # 默认 None，自定义请求头，三路信号共用
+    traces={
+        "enabled": True,  # 默认 True，开启链路导出
+        "exporter": {
+            "capture_content": True,  # 默认 True，采集消息与工具正文；设为 False 关闭
+            "max_content_length": None,  # 默认 None，SDK 不主动截断；正整数按 JSON 安全裁剪
+            "max_export_batch_size": 256,  # 可选，透传给 BatchSpanProcessor（省略沿用默认 512）
+        },
+    },
+    logs={"enabled": True},  # 默认 True，开启 OTLP Logs 导出
+    metrics={"enabled": True},  # 默认 True，开启 OTLP Metrics 导出
+)
+```
+
+| 配置项 | 默认值 | 说明 |
 | --- | --- | --- |
-| `enabled` | `True` | 设为 `False` 时关闭采集并跳过初始化 |
-| `capture_content` | `True` | 设为 `False` 时开启脱敏，不上报消息输入与输出正文 |
-| `max_content_length` | `65536` | 单条属性与流式捕获字符截断上限 |
-| `headers` | `None` | 自定义上报请求头，支持字典或 `k=v,k2=v2` 字符串 |
-| `enable_metrics` | `True` | 是否上报 OTLP Metrics 指标 |
+| `enabled` | `True` | 总开关，设为 `False` 时跳过所有初始化 |
+| `headers` | `None` | 自定义上报请求头，支持字典或 `k=v,k2=v2` 字符串（三路信号共用） |
+| `traces.enabled` | `True` | 是否开启链路导出 |
+| `traces.exporter.capture_content` | `True` | 是否采集消息与工具正文，设为 `False` 时仍记录 Token 与耗时 |
+| `traces.exporter.max_content_length` | `None` | 单条正文属性字符上限，`None` 表示 SDK 不截断，正整数在序列化前安全裁剪 |
+| `traces.exporter.max_export_batch_size` | `None` | 透传给 OTel `BatchSpanProcessor` 的每批最大 span 数 |
+| `logs.enabled` | `True` | 是否开启 OTLP Logs 导出 |
+| `metrics.enabled` | `True` | 是否开启 OTLP Metrics 导出 |
 
 ## 0x02 会话与用户透传
 

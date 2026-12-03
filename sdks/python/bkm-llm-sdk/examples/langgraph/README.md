@@ -7,7 +7,7 @@
 1. 如尚未准备环境变量，先在 `examples/` 目录复制模板并填入配置：
 
 ```bash
-cp ../.env.example ../.env.local
+cp .env.example .env.local
 ```
 
 2. 运行示例：

@@ -33,9 +33,27 @@ _TARGET_NORMALIZE_KEYS = frozenset(
         "gen_ai.response.finish_reasons",
         "gen_ai.input.messages",
         "gen_ai.output.messages",
+        "gen_ai.system_instructions",
         "gen_ai.tool.type",
+        "gen_ai.tool.call.arguments",
+        "gen_ai.tool.call.result",
+        "gcp.vertex.agent.llm_request",
+        "gcp.vertex.agent.llm_response",
+        "gcp.vertex.agent.tool_call_args",
+        "gcp.vertex.agent.tool_response",
     }
 )
+_JSON_MESSAGE_KEYS = ("gen_ai.input.messages", "gen_ai.output.messages", "gen_ai.system_instructions")
+_STRING_CONTENT_KEYS = ("gen_ai.tool.call.arguments", "gen_ai.tool.call.result")
+_CONTENT_CAPTURE_KEYS = (
+    *_JSON_MESSAGE_KEYS,
+    *_STRING_CONTENT_KEYS,
+    "gcp.vertex.agent.llm_request",
+    "gcp.vertex.agent.llm_response",
+    "gcp.vertex.agent.tool_call_args",
+    "gcp.vertex.agent.tool_response",
+)
+_TRUNCATE_TEXT_FIELDS = ("content", "text", "arguments", "response")
 _VALID_TOOL_TYPES = frozenset({"function", "extension", "datastore"})
 _FINISH_REASON_MAP: dict[str, str] = {
     "tool_calls": "tool_call",
@@ -97,7 +115,96 @@ def _normalize_message_list(raw: Any) -> Any:
     return json.dumps(out, ensure_ascii=False, separators=(",", ":")) if was_str else out
 
 
-def normalize_attributes(attrs: Mapping[str, Any] | None) -> dict[str, Any]:
+def _trim_dict_fields(obj: dict[str, Any], remaining: list[int]) -> dict[str, Any]:
+    out = dict(obj)
+    for field in _TRUNCATE_TEXT_FIELDS:
+        val = out.get(field)
+        if isinstance(val, str):
+            take = min(len(val), remaining[0])
+            out[field] = val[:take]
+            remaining[0] -= take
+    parts = out.get("parts")
+    if isinstance(parts, list):
+        out["parts"] = [_trim_dict_fields(p, remaining) if isinstance(p, dict) else p for p in parts]
+    return out
+
+
+def _dump_compact(data: Any) -> str:
+    return json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+
+
+def _fit_messages_shell(data: list[Any], limit: int) -> tuple[list[Any], int] | None:
+    for start in range(len(data)):
+        subset = data[start:]
+        shell = [_trim_dict_fields(item, [0]) if isinstance(item, dict) else item for item in subset]
+        shell_len = len(_dump_compact(shell))
+        if shell_len <= limit:
+            return subset, limit - shell_len
+    return None
+
+
+def _truncate_messages_json(raw: str, limit: int) -> str | None:
+    """Truncate OTel GenAI message list JSON to <= limit chars while preserving valid JSON."""
+    if len(raw) <= limit:
+        return raw
+    try:
+        data = json.loads(raw)
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(data, list):
+        return None
+    fitted = _fit_messages_shell(data, limit)
+    if fitted is None:
+        return None
+    subset, budget = fitted
+    for _ in range(3):
+        rem = [max(0, budget)]
+        trimmed = [_trim_dict_fields(item, rem) if isinstance(item, dict) else item for item in subset]
+        encoded = _dump_compact(trimmed)
+        if len(encoded) <= limit:
+            return encoded
+        budget -= len(encoded) - limit
+    return None
+
+
+def _apply_content_length_limit(out: dict[str, Any], limit: int) -> None:
+    for key in _JSON_MESSAGE_KEYS:
+        val = out.get(key)
+        if isinstance(val, str) and len(val) > limit:
+            truncated = _truncate_messages_json(val, limit)
+            if truncated is None:
+                out.pop(key, None)
+            else:
+                out[key] = truncated
+    for key in _STRING_CONTENT_KEYS:
+        val = out.get(key)
+        if isinstance(val, str) and len(val) > limit:
+            out[key] = val[:limit]
+
+
+def _normalize_finish_reasons_attr(out: dict[str, Any]) -> None:
+    reasons = out.get("gen_ai.response.finish_reasons")
+    if isinstance(reasons, tuple):
+        out["gen_ai.response.finish_reasons"] = tuple(_normalize_finish_reason(r) for r in reasons)
+    elif isinstance(reasons, list):
+        out["gen_ai.response.finish_reasons"] = [_normalize_finish_reason(r) for r in reasons]
+
+
+def _apply_content_policy(out: dict[str, Any], *, capture_content: bool, max_content_length: int | None) -> None:
+    if not capture_content:
+        for key in _CONTENT_CAPTURE_KEYS:
+            out.pop(key, None)
+        return
+    if max_content_length is not None and max_content_length > 0:
+        _apply_content_length_limit(out, max_content_length)
+
+
+def normalize_attributes(
+    attrs: Mapping[str, Any] | None,
+    *,
+    capture_content: bool = True,
+    max_content_length: int | None = None,
+) -> dict[str, Any]:
     """Convert LoongSuite GenAI attributes into BlueKing standard OTel GenAI attributes."""
     out = dict(attrs.items()) if attrs is not None else {}
 
@@ -116,12 +223,7 @@ def normalize_attributes(attrs: Mapping[str, Any] | None) -> dict[str, Any]:
             out.setdefault(new_key, out.pop(old_key))
 
     out.pop("gen_ai.span.kind", None)
-
-    reasons = out.get("gen_ai.response.finish_reasons")
-    if isinstance(reasons, tuple):
-        out["gen_ai.response.finish_reasons"] = tuple(_normalize_finish_reason(r) for r in reasons)
-    elif isinstance(reasons, list):
-        out["gen_ai.response.finish_reasons"] = [_normalize_finish_reason(r) for r in reasons]
+    _normalize_finish_reasons_attr(out)
 
     tool_type = out.get("gen_ai.tool.type")
     if isinstance(tool_type, str) and tool_type not in _VALID_TOOL_TYPES:
@@ -131,6 +233,7 @@ def normalize_attributes(attrs: Mapping[str, Any] | None) -> dict[str, Any]:
         if msg_key in out:
             out[msg_key] = _normalize_message_list(out[msg_key])
 
+    _apply_content_policy(out, capture_content=capture_content, max_content_length=max_content_length)
     return out
 
 
@@ -152,8 +255,18 @@ class _NormalizedSpanProxy:
 class BkGenAiSpanExporter(SpanExporter):
     """SpanExporter wrapper that normalizes LoongSuite spans before forwarding to inner exporter."""
 
-    def __init__(self, inner: SpanExporter) -> None:
+    def __init__(
+        self,
+        inner: SpanExporter,
+        *,
+        capture_content: bool = True,
+        max_content_length: int | None = None,
+    ) -> None:
         self._inner = inner
+        self._capture_content = bool(capture_content)
+        self._max_content_length = (
+            max_content_length if (max_content_length is not None and max_content_length > 0) else None
+        )
 
     def export(self, spans: Sequence[ReadableSpan]) -> SpanExportResult:
         out_spans: list[Any] = []
@@ -163,7 +276,16 @@ class BkGenAiSpanExporter(SpanExporter):
                 if not attrs or _TARGET_NORMALIZE_KEYS.isdisjoint(attrs):
                     out_spans.append(span)
                 else:
-                    out_spans.append(_NormalizedSpanProxy(span, normalize_attributes(attrs)))
+                    out_spans.append(
+                        _NormalizedSpanProxy(
+                            span,
+                            normalize_attributes(
+                                attrs,
+                                capture_content=self._capture_content,
+                                max_content_length=self._max_content_length,
+                            ),
+                        )
+                    )
             except Exception as exc:
                 logger.debug("Span attribute normalization failed; forwarding original span: %s", exc)
                 out_spans.append(span)

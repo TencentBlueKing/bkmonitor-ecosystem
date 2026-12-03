@@ -2,24 +2,27 @@
 
 `examples/` 目录包含 `8` 个最小可运行天气查询 Agent，内置 `get_weather(city)` Mock 工具与多轮会话示例。所有示例统一从仓库 `src/bkm_llm_sdk` 以可编辑模式安装，通过环境变量注入蓝鲸 `x-bk-token` 与 OTLP 上报地址。
 
-| 示例目录 | 验证状态 | 接入要点 |
-| --- | --- | --- |
-| [langchain](langchain) | 端到端实测通过 | 搭配 `langchain-openai`，通过 `trace_context()` 关联会话 |
-| [langgraph](langgraph) | 端到端实测通过 | 需同时启用 `[langgraph,langchain]` extra |
-| [litellm](litellm) | 端到端实测通过 | `init()` 后再导入 `litellm` |
-| [google-adk](google-adk) | 端到端实测通过 | 自动识别原生 `google.adk.telemetry` OTel |
-| [agentscope](agentscope) | 端到端实测通过 | 异步 ReAct 循环与 `Toolkit` 工具调用 |
-| [crewai](crewai) | 端到端实测通过 | 任务编排接入，开启 `is_litellm=True` |
-| [qwen-agent](qwen-agent) | 需搭配百炼端点 | 标准 OpenAI 接口严格校验 `tool_call_id` 时存在框架限制 |
-| [decorators](decorators) | 端到端实测通过 | 纯 `requests` + `@agent` / `@llm` / `@tool` / `@task` / `annotate()` 手动插桩 |
+| 示例目录 | 框架版本 | Python 版本 | 运行命令（在 `examples/` 下） | 完成轮数 | 工具 span 数 | 核对要点 |
+| --- | --- | --- | --- | --- | --- | --- |
+| [langchain](langchain) | `langchain>=0.3` / `loongsuite-langchain>=0.9` | `>=3.10` | `uv run --directory langchain --env-file ../.env.local main.py` | 3 轮 | 3 | 6 个模型 span，含输入/输出及缓存读取 token |
+| [langgraph](langgraph) | `langgraph>=0.2` / `loongsuite-langgraph>=0.9` | `>=3.10` | `uv run --directory langgraph --env-file ../.env.local main.py` | 3 轮 | 3 | 6 个模型 span + 图节点 span，含缓存读取 token |
+| [litellm](litellm) | `litellm>=1.60` / `loongsuite-litellm>=0.9` | `>=3.10` | `uv run --directory litellm --env-file ../.env.local main.py` | 3 轮 | 3（`@tool`） | 6 个模型 span + 3 个关联 `tool_call_id` 的工具 span |
+| [google-adk](google-adk) | `google-adk>=1.0` | `>=3.10` | `uv run --directory google-adk --env-file ../.env.local main.py` | 3 轮 | 3 | 原生 ADK OTel，含会话 ID 与修正后的输出 token |
+| [agentscope](agentscope) | `agentscope>=2,<3` | `>=3.11` | `uv run --directory agentscope --env-file ../.env.local main.py` | 3 轮 | 3 | 异步 ReAct 循环与 `Toolkit` 工具 span |
+| [crewai](crewai) | `crewai>=0.100`（`is_litellm=True`） | `>=3.10` | `uv run --directory crewai --env-file ../.env.local main.py` | 3 轮 | 按框架回调 | 按轮创建 `LLM` 与 `Agent`，每轮用量独立不翻倍 |
+| [qwen-agent](qwen-agent) | `qwen-agent>=0.0.18`（原生 `use_raw_api`） | `>=3.10` | `uv run --directory qwen-agent --env-file ../.env.local main.py` | 3 轮 | 3 | 严格 OpenAI 端点 `tool_call_id` 闭环通过（流式模式下框架自身不上报 token） |
+| [decorators](decorators) | 纯 `requests` + 手动装饰器 | `>=3.10` | `uv run --directory decorators --env-file ../.env.local main.py` | 2 轮 | 2 | 4 个模型 span + 2 个工具 span，覆盖 `@agent` / `@llm` / `@tool` / `@task` / `annotate()` |
 
 ## 0x01 准备环境变量
 
-从仓库提供的模板文件复制一份本地配置，填入蓝鲸监控 APM 地址、Token 与模型密钥：
+从 **SDK 根目录**（`sdks/python/bkm-llm-sdk`）复制环境变量模板，填入蓝鲸监控 APM 地址、Token 与模型密钥：
 
 ```bash
-cp examples/.env.example examples/.env.local
+cd examples
+cp .env.example .env.local
 ```
+
+> 默认提示词保持简短以节省模型调用成本；如需测试 Prompt Cache 缓存命中率，可在运行前设置 `EXERCISE_PROMPT_CACHE=1`。
 
 模板包含以下常用变量：
 

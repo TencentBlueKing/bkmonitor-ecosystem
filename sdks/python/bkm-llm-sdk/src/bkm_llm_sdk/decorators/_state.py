@@ -12,7 +12,6 @@
 from __future__ import annotations
 
 import json
-import os
 import threading
 import uuid
 import weakref
@@ -23,17 +22,14 @@ from typing import Any
 
 from opentelemetry import context
 from opentelemetry.trace import Span
-from opentelemetry.util.genai.types import ContentCapturingMode
-from opentelemetry.util.genai.utils import get_content_capturing_mode
 
 _TRACER_NAME = "bkm_llm_sdk.decorators"
 _CONTEXT_ATTRIBUTES_KEY = context.create_key("bkmonitor.llm.context_attributes")
-_DEFAULT_MAX_CAPTURE_CHARS = 65536
 
 _ANNOTATED_LOCK = threading.Lock()
 _ANNOTATED_FIELDS: weakref.WeakKeyDictionary[Span, set[str]] = weakref.WeakKeyDictionary()
 
-_RUNTIME_CAPTURE_CONTENT: bool | None = None
+_RUNTIME_CAPTURE_CONTENT: bool = True
 _RUNTIME_MAX_CAPTURE_CHARS: int | None = None
 
 IdentityValue = str | int | uuid.UUID | None
@@ -47,31 +43,24 @@ def _merge_context_attributes(ctx: Any, attrs: Mapping[str, Any]) -> Any:
     return context.set_value(_CONTEXT_ATTRIBUTES_KEY, MappingProxyType(merged), context=ctx)
 
 
-def _set_runtime_config(*, capture_content: bool | None = None, max_capture_chars: int | None = None) -> None:
+def _set_runtime_config(*, capture_content: bool = True, max_capture_chars: int | None = None) -> None:
     global _RUNTIME_CAPTURE_CONTENT, _RUNTIME_MAX_CAPTURE_CHARS
-    _RUNTIME_CAPTURE_CONTENT = capture_content
+    _RUNTIME_CAPTURE_CONTENT = bool(capture_content)
     _RUNTIME_MAX_CAPTURE_CHARS = max_capture_chars
 
 
 def _reset_runtime_config() -> None:
     global _RUNTIME_CAPTURE_CONTENT, _RUNTIME_MAX_CAPTURE_CHARS
-    _RUNTIME_CAPTURE_CONTENT = None
+    _RUNTIME_CAPTURE_CONTENT = True
     _RUNTIME_MAX_CAPTURE_CHARS = None
 
 
-def _max_stream_capture_chars() -> int:
-    return _RUNTIME_MAX_CAPTURE_CHARS if _RUNTIME_MAX_CAPTURE_CHARS is not None else _DEFAULT_MAX_CAPTURE_CHARS
+def _max_stream_capture_chars() -> int | None:
+    return _RUNTIME_MAX_CAPTURE_CHARS
 
 
 def _should_capture_content() -> bool:
-    if _RUNTIME_CAPTURE_CONTENT is not None:
-        return _RUNTIME_CAPTURE_CONTENT
-    if not (os.environ.get("OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT") or "").strip():
-        return True
-    try:
-        return get_content_capturing_mode() in (ContentCapturingMode.SPAN_ONLY, ContentCapturingMode.SPAN_AND_EVENT)
-    except ValueError:
-        return False
+    return _RUNTIME_CAPTURE_CONTENT
 
 
 def _mark_annotated_fields(span: Span, *fields: str) -> None:

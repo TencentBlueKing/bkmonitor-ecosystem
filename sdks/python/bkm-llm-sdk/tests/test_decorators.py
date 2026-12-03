@@ -27,13 +27,23 @@ from bkm_llm_sdk import agent, annotate, chain, embedding, llm, task, tool
 from bkm_llm_sdk import sdk as sdk_mod
 
 
-def _init_mem(**kwargs):
+def _init_mem(*, capture_content: bool = True, max_content_length: int | None = None, **kwargs):
     mem = InMemorySpanExporter()
+    traces_cfg = {
+        "enabled": True,
+        "exporter": {"capture_content": capture_content, "max_content_length": max_content_length},
+    }
     with ExitStack() as stack:
         stack.enter_context(patch.object(sdk_mod, "_build_otlp_exporter", return_value=mem))
         stack.enter_context(patch.object(sdk_mod, "BatchSpanProcessor", SimpleSpanProcessor))
         stack.enter_context(patch.object(sdk_mod, "_activate_instrumentors", return_value=[]))
-        bkm_llm_sdk.init(service_name="dec-test", enable_metrics=False, **kwargs)
+        bkm_llm_sdk.init(
+            service_name="dec-test",
+            traces=traces_cfg,
+            logs={"enabled": False},
+            metrics={"enabled": False},
+            **kwargs,
+        )
     return mem
 
 
@@ -441,19 +451,8 @@ def test_p0_streaming_agent_propagates_agent_name_baggage_to_children() -> None:
     assert by_op["chat"].attributes["gen_ai.agent.name"] == "streaming_agent"
 
 
-def test_p1_response_model_backfill_streaming_tool_calls_and_callable_instance(monkeypatch) -> None:
-    """P1-1, P1-4, P1-5, P2: experimental-mode parity, model backfill, streaming tool_calls, callable instance."""
-    from bkm_llm_sdk.decorators._state import _should_capture_content
-
-    # P1-1: when is_experimental_mode() is False, _should_capture_content() returns False like LoongSuite
-    monkeypatch.delenv("BKMONITOR_LLM_TRACE_CONTENT", raising=False)
-    monkeypatch.setenv("OTEL_SEMCONV_STABILITY_OPT_IN", "")
-    monkeypatch.setenv("OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT", "SPAN_ONLY")
-    from opentelemetry.util.genai._configuration import is_experimental_mode
-
-    is_experimental_mode.cache_clear()
-    assert _should_capture_content() is False
-
+def test_p1_response_model_backfill_streaming_tool_calls_and_callable_instance() -> None:
+    """Response model backfill on @llm and @embedding works cleanly with grouped init() config."""
     mem = _init_mem(capture_content=True)
     try:
 
@@ -475,8 +474,136 @@ def test_p1_response_model_backfill_streaming_tool_calls_and_callable_instance(m
         bkm_llm_sdk.shutdown()
 
     spans = mem.get_finished_spans()
-    assert spans[0].name == "chat deepseek-chat"
-    assert spans[0].attributes["gen_ai.request.model"] == "deepseek-chat"
-    assert spans[1].name == "embeddings text-embedding-3-large"
-    assert spans[1].attributes["gen_ai.request.model"] == "text-embedding-3-large"
+    assert spans[0].name == "chat llm_resp_only_model"
+    assert "gen_ai.request.model" not in spans[0].attributes
+    assert spans[0].attributes["gen_ai.response.model"] == "deepseek-chat"
+    assert spans[1].name == "embeddings emb_resp_only_model"
+    assert "gen_ai.request.model" not in spans[1].attributes
     assert spans[1].attributes["gen_ai.response.model"] == "text-embedding-3-large"
+
+
+@pytest.mark.parametrize("capture_content", [True, False])
+def test_streaming_usage_final_frame_and_ttft_skips_role_only_frame(capture_content: bool) -> None:
+    """Streaming @llm records usage/cache from final empty-choices frame and measures TTFT on real content."""
+    import time
+
+    mem = _init_mem(capture_content=capture_content)
+    try:
+
+        @llm(model="gpt-4o-mini", provider="openai")
+        def openai_stream(messages: list[dict[str, str]]):
+            yield {"id": "chatcmpl-1", "model": "gpt-4o-mini", "choices": [{"delta": {"role": "assistant"}}]}
+            time.sleep(0.05)
+            yield {"id": "chatcmpl-1", "model": "gpt-4o-mini", "choices": [{"delta": {"content": "Hi"}}]}
+            yield {
+                "id": "chatcmpl-1",
+                "model": "gpt-4o-mini",
+                "choices": [{"delta": {}, "finish_reason": "stop"}],
+            }
+            yield {
+                "id": "chatcmpl-1",
+                "model": "gpt-4o-mini",
+                "choices": [],
+                "usage": {
+                    "prompt_tokens": 100,
+                    "completion_tokens": 20,
+                    "prompt_tokens_details": {"cached_tokens": 40},
+                },
+            }
+
+        frames = list(openai_stream([{"role": "user", "content": "hi"}]))
+        assert len(frames) == 4
+    finally:
+        bkm_llm_sdk.shutdown()
+
+    sp = mem.get_finished_spans()[0]
+    assert sp.attributes["gen_ai.usage.input_tokens"] == 100
+    assert sp.attributes["gen_ai.usage.output_tokens"] == 20
+    assert sp.attributes["gen_ai.usage.cache_read.input_tokens"] == 40
+    assert sp.attributes["gen_ai.response.id"] == "chatcmpl-1"
+    assert sp.attributes["gen_ai.response.model"] == "gpt-4o-mini"
+    assert list(sp.attributes["gen_ai.response.finish_reasons"]) == ["stop"]
+    assert sp.attributes["gen_ai.response.time_to_first_chunk"] >= 0.04
+    if not capture_content:
+        assert "gen_ai.output.messages" not in sp.attributes
+
+
+def test_generator_send_throw_and_return_value_passthrough() -> None:
+    """Sync/async decorated generators preserve send/asend, throw/athrow, and StopIteration.value."""
+    mem = _init_mem()
+    try:
+
+        @task
+        def interactive_gen():
+            received = yield "ready"
+            try:
+                yield f"got:{received}"
+            except ValueError as exc:
+                yield f"recovered:{exc}"
+            return 42
+
+        @task
+        async def async_interactive_gen():
+            received = yield "aready"
+            try:
+                yield f"agot:{received}"
+            except ValueError as exc:
+                yield f"arecovered:{exc}"
+
+        g = interactive_gen()
+        assert next(g) == "ready"
+        assert g.send("accepted") == "got:accepted"
+        assert g.throw(ValueError("oops")) == "recovered:oops"
+        with pytest.raises(StopIteration) as stop:
+            next(g)
+        assert stop.value.value == 42
+
+        async def _run_async() -> list[str]:
+            import inspect
+
+            assert inspect.isasyncgenfunction(async_interactive_gen)
+            # Closing an unstarted async generator must not start a span or leak active context
+            unstarted = async_interactive_gen()
+            assert not trace.get_current_span().get_span_context().is_valid
+            await unstarted.aclose()
+            assert not trace.get_current_span().get_span_context().is_valid
+
+            ag = async_interactive_gen()
+            out = [await anext(ag)]
+            out.append(await ag.asend("accepted"))
+            out.append(await ag.athrow(ValueError("aoops")))
+            with pytest.raises(StopAsyncIteration):
+                await anext(ag)
+            return out
+
+        assert asyncio.run(_run_async()) == ["aready", "agot:accepted", "arecovered:aoops"]
+    finally:
+        bkm_llm_sdk.shutdown()
+
+    assert len(mem.get_finished_spans()) == 2
+
+
+def test_llm_without_model_omits_request_model_attribute() -> None:
+    """When neither decorator, args, nor response provide a model, gen_ai.request.model is omitted."""
+    mem = _init_mem()
+    try:
+
+        @llm
+        def route(query: str) -> str:
+            return f"routed:{query}"
+
+        @llm
+        def route_fail(query: str) -> str:
+            raise RuntimeError("route boom")
+
+        assert route("weather") == "routed:weather"
+        with pytest.raises(RuntimeError, match="route boom"):
+            route_fail("weather")
+    finally:
+        bkm_llm_sdk.shutdown()
+
+    spans = mem.get_finished_spans()
+    assert spans[0].name == "chat route"
+    assert "gen_ai.request.model" not in spans[0].attributes
+    assert spans[1].name == "chat route_fail"
+    assert "gen_ai.request.model" not in spans[1].attributes

@@ -1,9 +1,18 @@
+# Tencent is pleased to support the open source community by making 蓝鲸智云 - 监控平台 (BlueKing - Monitor) available.
+# Copyright (C) 2017-2025 Tencent. All rights reserved.
+# Licensed under the MIT License (the "License"); you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at http://opensource.org/licenses/MIT
+# Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on
+# an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the
+# specific language governing permissions and limitations under the License.
+
 """Core initialization and lifecycle orchestration for bkm-llm-sdk."""
 # pylint: disable=broad-except
 
 from __future__ import annotations
 
 import atexit
+import importlib
 import importlib.util
 import logging
 import os
@@ -13,33 +22,51 @@ from collections.abc import Mapping
 from importlib.metadata import entry_points
 from typing import Any
 
+from opentelemetry import _logs, metrics, trace
 from opentelemetry import context as otel_context
-from opentelemetry import metrics, trace
 from opentelemetry.processor.baggage import BaggageSpanProcessor
+from opentelemetry.sdk._logs import LoggerProvider
+from opentelemetry.sdk._logs.export import BatchLogRecordProcessor
 from opentelemetry.sdk.metrics import MeterProvider
 from opentelemetry.sdk.metrics.export import PeriodicExportingMetricReader
 from opentelemetry.sdk.resources import Resource
-from opentelemetry.sdk.trace import SpanLimits, SpanProcessor, TracerProvider
+from opentelemetry.sdk.trace import SpanProcessor, TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
 
 from . import decorators as _decorators
 from ._context import trace_context
-from ._exporters import _build_otlp_exporter, _build_otlp_metric_exporter, _clean_str
+from ._exporters import (
+    _build_otlp_exporter,
+    _build_otlp_log_exporter,
+    _build_otlp_metric_exporter,
+    _clean_str,
+)
 from .decorators._state import _CONTEXT_ATTRIBUTES_KEY
 from .normalizer import BkGenAiSpanExporter
 
 __all__ = ["init", "force_flush", "shutdown", "trace_context"]
 
 logger = logging.getLogger(__name__)
-_DEFAULT_MAX_ATTRIBUTE_LENGTH = 65536
 
 _INIT_LOCK = threading.Lock()
+_INITIALIZED = False
 _TRACER_PROVIDER: Any = None
 _TRACER_OWNED = False
 _ATTACHED_PROCESSORS: list[SpanProcessor] = []
 _SHUTDOWN_TRACER_PROVIDER: Any = None
 _METER_PROVIDER: Any = None
+_LOGGER_PROVIDER: Any = None
+_GENAI_PATCHES: list[tuple[Any, str, Any]] = []
 _ATEXIT_REGISTERED = False
+
+_LOONGSUITE_GENAI_MODULES = (
+    "opentelemetry.util.genai._configuration",
+    "opentelemetry.util.genai.utils",
+    "opentelemetry.util.genai.span_utils",
+    "opentelemetry.util.genai.extended_span_utils",
+    "opentelemetry.util.genai._multimodal_processing",
+    "opentelemetry.util.genai.extended_memory.memory_utils",
+)
 
 
 def _default_baggage_predicate(key: str) -> bool:
@@ -60,29 +87,59 @@ class _ContextAttributesSpanProcessor(SpanProcessor):
             logger.debug("ContextAttributesSpanProcessor.on_start failed open: %s", exc)
 
 
-def _configure_default_env(capture_content: bool | None) -> None:
-    """Set LoongSuite GenAI defaults without overriding user-provided standard OTEL_* env vars."""
-    tokens = [tok.strip() for tok in os.environ.get("OTEL_SEMCONV_STABILITY_OPT_IN", "").split(",") if tok.strip()]
-    if "gen_ai_latest_experimental" not in tokens:
-        tokens.append("gen_ai_latest_experimental")
-    os.environ["OTEL_SEMCONV_STABILITY_OPT_IN"] = ",".join(tokens)
+def _apply_adk_capture_policy(capture_content: bool) -> None:
+    """Configure Google ADK native telemetry content capture in-memory without mutating os.environ."""
     try:
-        from opentelemetry.util.genai._configuration import is_experimental_mode
+        adk_ctx: Any = importlib.import_module("google.adk.telemetry.context")
+    except Exception:
+        return
+    enum_cls = getattr(adk_ctx, "ContentCapturingMode", None)
+    if enum_cls is not None:
+        adk_mode = enum_cls.SPAN_ONLY if capture_content else enum_cls.NO_CONTENT
+        if hasattr(adk_ctx, "_read_content_capturing_mode"):
+            _GENAI_PATCHES.append((adk_ctx, "_read_content_capturing_mode", adk_ctx._read_content_capturing_mode))
+            adk_ctx._read_content_capturing_mode = lambda _m=adk_mode: _m
+    if hasattr(adk_ctx, "_read_add_content_to_legacy_spans"):
+        _GENAI_PATCHES.append((adk_ctx, "_read_add_content_to_legacy_spans", adk_ctx._read_add_content_to_legacy_spans))
+        adk_ctx._read_add_content_to_legacy_spans = lambda _c=bool(capture_content): _c
 
-        is_experimental_mode.cache_clear()
-    except (ImportError, AttributeError):
-        pass
 
-    if capture_content is not None:
-        os.environ["OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT"] = (
-            "SPAN_ONLY" if capture_content else "NO_CONTENT"
-        )
-    elif not _clean_str(os.environ.get("OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT")):
-        os.environ["OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT"] = "SPAN_ONLY"
+def _apply_loongsuite_capture_policy(capture_content: bool) -> None:
+    """Configure LoongSuite and Google ADK content capture in-memory without mutating os.environ."""
+    _apply_adk_capture_policy(capture_content)
+    try:
+        from opentelemetry.util.genai.types import ContentCapturingMode
+    except Exception:
+        return
+    mode = ContentCapturingMode.SPAN_ONLY if capture_content else ContentCapturingMode.NO_CONTENT
 
-    os.environ.setdefault("OTEL_INSTRUMENTATION_GENAI_EMIT_EVENT", "false")
-    os.environ.setdefault("OTEL_LOGS_EXPORTER", "none")
-    os.environ.setdefault("OTEL_EXPORTER_OTLP_COMPRESSION", "gzip")
+    def _always_experimental() -> bool:
+        return True
+
+    def _fixed_mode() -> Any:
+        return mode
+
+    for mod_name in _LOONGSUITE_GENAI_MODULES:
+        try:
+            mod = importlib.import_module(mod_name)
+        except Exception:
+            continue
+        for attr, replacement in (
+            ("is_experimental_mode", _always_experimental),
+            ("get_content_capturing_mode", _fixed_mode),
+        ):
+            if hasattr(mod, attr):
+                _GENAI_PATCHES.append((mod, attr, getattr(mod, attr)))
+                setattr(mod, attr, replacement)
+
+
+def _restore_loongsuite_capture_policy() -> None:
+    while _GENAI_PATCHES:
+        mod, attr, orig = _GENAI_PATCHES.pop()
+        try:
+            setattr(mod, attr, orig)
+        except Exception:
+            pass
 
 
 def _build_resource(explicit_service_name: str | None) -> Resource:
@@ -104,8 +161,97 @@ def _has_native_google_adk_otel() -> bool:
         return False
 
 
+_SUPPORTED_INSTRUMENTORS = frozenset(
+    {"google_adk", "langchain", "langgraph", "litellm", "agentscope", "dashscope", "crewai", "qwen_agent"}
+)
+
+
+def _disabled_instrumentors() -> set[str]:
+    raw = os.environ.get("OTEL_PYTHON_DISABLED_INSTRUMENTATIONS", "")
+    return {tok.strip().lower().replace("-", "_") for tok in raw.split(",") if tok.strip()}
+
+
+def _as_nonneg_int(val: Any) -> int | None:
+    if isinstance(val, bool) or not isinstance(val, int):
+        return None
+    return val if val >= 0 else None
+
+
+def _cache_from_usage_dict(usage: Any) -> tuple[int | None, int | None]:
+    if not isinstance(usage, Mapping):
+        return None, None
+    details = (
+        usage.get("prompt_tokens_details") or usage.get("input_token_details") or usage.get("input_tokens_details")
+    )
+    if not isinstance(details, Mapping):
+        return None, None
+    read = _as_nonneg_int(details.get("cached_tokens"))
+    if read is None:
+        read = _as_nonneg_int(details.get("cache_read"))
+    write = _as_nonneg_int(details.get("cache_creation_tokens"))
+    if write is None:
+        write = _as_nonneg_int(details.get("cache_creation"))
+    return read, write
+
+
+def _cache_from_generations(gens: Any) -> tuple[int | None, int | None]:
+    if not isinstance(gens, list):
+        return None, None
+    for group in gens:
+        for gen in group if isinstance(group, list) else ():
+            msg = gen.get("message") if isinstance(gen, Mapping) else getattr(gen, "message", None)
+            meta = getattr(msg, "usage_metadata", None)
+            if meta is None and isinstance(msg, Mapping):
+                meta = msg.get("usage_metadata") or (msg.get("kwargs") or {}).get("usage_metadata")
+            read, write = _cache_from_usage_dict(meta)
+            if read is not None or write is not None:
+                return read, write
+    return None, None
+
+
+def _extract_langchain_cache_tokens(run: Any) -> tuple[int | None, int | None]:
+    outputs = getattr(run, "outputs", None)
+    if not isinstance(outputs, Mapping):
+        return None, None
+    llm_out = outputs.get("llm_output")
+    if isinstance(llm_out, Mapping):
+        for key in ("token_usage", "usage"):
+            read, write = _cache_from_usage_dict(llm_out.get(key))
+            if read is not None or write is not None:
+                return read, write
+    return _cache_from_generations(outputs.get("generations"))
+
+
+def _patch_langchain_cache_tokens() -> None:
+    """Backfill cache_read/cache_write tokens on LoongSuite LangChain/LangGraph LLM spans."""
+    try:
+        from opentelemetry.instrumentation.langchain.internal._tracer import LoongsuiteTracer
+    except Exception:
+        return
+    if getattr(LoongsuiteTracer._on_llm_end, "_bkm_cache_patched", False):
+        return
+    orig_on_llm_end = LoongsuiteTracer._on_llm_end
+
+    def _wrapped_on_llm_end(self: Any, run: Any) -> Any:
+        try:
+            with self._lock:
+                rd = self._runs.get(run.id)
+            if rd is not None and getattr(rd, "run_kind", None) == "llm":
+                read, write = _extract_langchain_cache_tokens(run)
+                if read is not None and getattr(rd.invocation, "usage_cache_read_input_tokens", None) is None:
+                    rd.invocation.usage_cache_read_input_tokens = read
+                if write is not None and getattr(rd.invocation, "usage_cache_creation_input_tokens", None) is None:
+                    rd.invocation.usage_cache_creation_input_tokens = write
+        except Exception as exc:
+            logger.debug("LangChain cache token backfill failed open: %s", exc)
+        return orig_on_llm_end(self, run)
+
+    _wrapped_on_llm_end._bkm_cache_patched = True  # type: ignore[attr-defined]
+    LoongsuiteTracer._on_llm_end = _wrapped_on_llm_end
+
+
 def _activate_instrumentors() -> list[str]:
-    """Discover and activate installed OpenTelemetry/LoongSuite instrumentors safely."""
+    """Discover and activate installed supported OpenTelemetry/LoongSuite instrumentors safely."""
     activated: list[str] = []
     try:
         discovered = list(entry_points(group="opentelemetry_instrumentor"))
@@ -113,31 +259,116 @@ def _activate_instrumentors() -> list[str]:
         logger.debug("Failed to discover opentelemetry_instrumentor entry points: %s", exc)
         return activated
 
+    disabled = _disabled_instrumentors()
     for ep in discovered:
         try:
-            if ep.name.strip().lower() in {"google-adk", "google_adk"} and _has_native_google_adk_otel():
+            norm_name = ep.name.strip().lower().replace("-", "_")
+            if norm_name not in _SUPPORTED_INSTRUMENTORS or norm_name in disabled:
+                continue
+            if norm_name == "google_adk" and _has_native_google_adk_otel():
                 continue
             inst = ep.load()()
             if not getattr(inst, "is_instrumented_by_opentelemetry", False):
                 inst.instrument()
             if getattr(inst, "is_instrumented_by_opentelemetry", False):
                 activated.append(ep.name)
+                if norm_name == "langchain":
+                    _patch_langchain_cache_tokens()
         except Exception as exc:
             logger.debug("Skipped instrumentor %s: %s", getattr(ep, "name", ep), exc)
     return activated
 
 
-def _resolve_span_limits(max_content_length: int | None) -> SpanLimits | None:
-    if max_content_length is not None and max_content_length > 0:
-        return SpanLimits(max_attribute_length=max_content_length, max_span_attribute_length=max_content_length)
-    if not _clean_str(os.environ.get("OTEL_SPAN_ATTRIBUTE_VALUE_LENGTH_LIMIT")) and not _clean_str(
-        os.environ.get("OTEL_ATTRIBUTE_VALUE_LENGTH_LIMIT")
-    ):
-        return SpanLimits(
-            max_attribute_length=_DEFAULT_MAX_ATTRIBUTE_LENGTH,
-            max_span_attribute_length=_DEFAULT_MAX_ATTRIBUTE_LENGTH,
+def _parse_signal_enabled(cfg: Mapping[str, Any] | None) -> bool:
+    return bool(cfg.get("enabled", True)) if isinstance(cfg, Mapping) else True
+
+
+def _positive_int(val: Any) -> int | None:
+    return val if (isinstance(val, int) and not isinstance(val, bool) and val > 0) else None
+
+
+def _parse_trace_exporter_cfg(traces: Mapping[str, Any] | None) -> tuple[bool, int | None, int | None]:
+    exp = traces.get("exporter") if isinstance(traces, Mapping) else None
+    if not isinstance(exp, Mapping):
+        return True, None, None
+    return (
+        bool(exp.get("capture_content", True)),
+        _positive_int(exp.get("max_content_length")),
+        _positive_int(exp.get("max_export_batch_size")),
+    )
+
+
+def _setup_traces(
+    resource: Resource,
+    explicit_ep: str | None,
+    explicit_key: str | None,
+    headers: Mapping[str, str] | str | None,
+    *,
+    capture_content: bool,
+    max_content_length: int | None,
+    max_export_batch_size: int | None,
+) -> tuple[Any, bool, list[SpanProcessor]]:
+    existing_tp = trace.get_tracer_provider()
+    is_proxy = isinstance(existing_tp, trace.ProxyTracerProvider)
+    if not is_proxy and not callable(getattr(existing_tp, "add_span_processor", None)):
+        logger.warning(
+            "Detected existing non-SDK TracerProvider (%s); skipping trace setup.", type(existing_tp).__name__
         )
-    return None
+        return None, False, []
+
+    procs: list[SpanProcessor] = [
+        BaggageSpanProcessor(_default_baggage_predicate),
+        _ContextAttributesSpanProcessor(),
+    ]
+    explicit_export = explicit_ep is not None or explicit_key is not None or headers is not None
+    if is_proxy or explicit_export:
+        span_exporter = _build_otlp_exporter(endpoint=explicit_ep, api_key=explicit_key, headers=headers)
+        wrapped = BkGenAiSpanExporter(
+            span_exporter, capture_content=capture_content, max_content_length=max_content_length
+        )
+        bsp_kwargs: dict[str, Any] = (
+            {"max_export_batch_size": max_export_batch_size} if max_export_batch_size is not None else {}
+        )
+        procs.append(BatchSpanProcessor(wrapped, **bsp_kwargs))
+
+    if is_proxy:
+        tp = TracerProvider(resource=resource)
+        for proc in procs:
+            tp.add_span_processor(proc)
+        trace.set_tracer_provider(tp)
+        return tp, True, procs
+    for proc in procs:
+        existing_tp.add_span_processor(proc)  # type: ignore[attr-defined]
+    logger.info("Detected existing OpenTelemetry TracerProvider; attached bkm-llm-sdk span processors.")
+    return existing_tp, False, procs
+
+
+def _setup_logs(
+    resource: Resource,
+    explicit_ep: str | None,
+    explicit_key: str | None,
+    headers: Mapping[str, str] | str | None,
+) -> LoggerProvider | None:
+    if type(_logs.get_logger_provider()).__name__ != "ProxyLoggerProvider":
+        return None
+    l_exp: Any = None
+    proc: Any = None
+    try:
+        l_exp = _build_otlp_log_exporter(endpoint=explicit_ep, api_key=explicit_key, headers=headers)
+        proc = BatchLogRecordProcessor(l_exp)
+        lp = LoggerProvider(resource=resource)
+        lp.add_log_record_processor(proc)
+        _logs.set_logger_provider(lp)
+        return lp
+    except Exception as exc:
+        cleanup_target = proc if proc is not None else l_exp
+        if cleanup_target is not None:
+            try:
+                cleanup_target.shutdown()
+            except Exception:
+                pass
+        logger.warning("Failed to initialize OTel LoggerProvider (failing open): %s", exc)
+        return None
 
 
 def _setup_metrics(
@@ -146,8 +377,6 @@ def _setup_metrics(
     explicit_key: str | None,
     headers: Mapping[str, str] | str | None,
 ) -> MeterProvider | None:
-    if (_clean_str(os.environ.get("OTEL_METRICS_EXPORTER")) or "").lower() == "none":
-        return None
     if type(metrics.get_meter_provider()).__name__ != "_ProxyMeterProvider":
         return None
     m_exp: Any = None
@@ -176,62 +405,50 @@ def init(
     *,
     enabled: bool = True,
     headers: Mapping[str, str] | str | None = None,
-    capture_content: bool | None = None,
-    max_content_length: int | None = None,
-    enable_metrics: bool = True,
+    traces: Mapping[str, Any] | None = None,
+    logs: Mapping[str, Any] | None = None,
+    metrics: Mapping[str, Any] | None = None,
 ) -> list[str]:
-    """Initialize BlueKing Monitor OTel providers (Traces, Metrics) and auto-instrument GenAI frameworks."""
-    global _TRACER_PROVIDER, _TRACER_OWNED, _ATTACHED_PROCESSORS, _METER_PROVIDER, _ATEXIT_REGISTERED
+    """Initialize BlueKing Monitor OTel providers (Traces, Logs, Metrics) and auto-instrument GenAI frameworks."""
+    global _INITIALIZED, _TRACER_PROVIDER, _TRACER_OWNED, _ATTACHED_PROCESSORS
+    global _METER_PROVIDER, _LOGGER_PROVIDER, _ATEXIT_REGISTERED
 
     with _INIT_LOCK:
-        if not enabled or _TRACER_PROVIDER is not None:
+        if not enabled or _INITIALIZED:
             return []
 
-        existing_tp = trace.get_tracer_provider()
-        if existing_tp is _SHUTDOWN_TRACER_PROVIDER:
+        if trace.get_tracer_provider() is _SHUTDOWN_TRACER_PROVIDER and _SHUTDOWN_TRACER_PROVIDER is not None:
             logger.warning("Global OpenTelemetry TracerProvider was already shut down; use force_flush() instead.")
             return []
 
-        is_proxy = isinstance(existing_tp, trace.ProxyTracerProvider)
-        if not is_proxy and not callable(getattr(existing_tp, "add_span_processor", None)):
-            logger.warning("Detected existing non-SDK TracerProvider (%s); skipping setup.", type(existing_tp).__name__)
-            return []
+        traces_enabled = _parse_signal_enabled(traces)
+        logs_enabled = _parse_signal_enabled(logs)
+        metrics_enabled = _parse_signal_enabled(metrics)
+        capture_content, content_limit, batch_size = _parse_trace_exporter_cfg(traces)
 
-        _configure_default_env(capture_content=capture_content)
         explicit_ep = _clean_str(endpoint)
         explicit_key = _clean_str(api_key)
         resource = _build_resource(_clean_str(service_name))
 
-        span_exporter = _build_otlp_exporter(endpoint=explicit_ep, api_key=explicit_key, headers=headers)
-        procs: list[SpanProcessor] = [
-            BaggageSpanProcessor(_default_baggage_predicate),
-            _ContextAttributesSpanProcessor(),
-            BatchSpanProcessor(BkGenAiSpanExporter(span_exporter)),
-        ]
+        _apply_loongsuite_capture_policy(capture_content)
+        _decorators._set_runtime_config(capture_content=capture_content, max_capture_chars=content_limit)
 
-        if is_proxy:
-            tp = TracerProvider(resource=resource, span_limits=_resolve_span_limits(max_content_length))
-            for proc in procs:
-                tp.add_span_processor(proc)
-            trace.set_tracer_provider(tp)
-            _TRACER_PROVIDER, _TRACER_OWNED = tp, True
-        else:
-            for proc in procs:
-                existing_tp.add_span_processor(proc)  # type: ignore[attr-defined]
-            _TRACER_PROVIDER, _TRACER_OWNED = existing_tp, False
-            logger.info("Detected existing OpenTelemetry TracerProvider; attached bkm-llm-sdk span processors.")
-        _ATTACHED_PROCESSORS = procs
-
-        if enable_metrics:
+        if traces_enabled:
+            _TRACER_PROVIDER, _TRACER_OWNED, _ATTACHED_PROCESSORS = _setup_traces(
+                resource,
+                explicit_ep,
+                explicit_key,
+                headers,
+                capture_content=capture_content,
+                max_content_length=content_limit,
+                max_export_batch_size=batch_size,
+            )
+        if logs_enabled:
+            _LOGGER_PROVIDER = _setup_logs(resource, explicit_ep, explicit_key, headers)
+        if metrics_enabled:
             _METER_PROVIDER = _setup_metrics(resource, explicit_ep, explicit_key, headers)
 
-        _decorators._set_runtime_config(
-            capture_content=capture_content,
-            max_capture_chars=max_content_length
-            if (max_content_length is not None and max_content_length > 0)
-            else None,
-        )
-
+        _INITIALIZED = True
         if not _ATEXIT_REGISTERED:
             atexit.register(shutdown)
             _ATEXIT_REGISTERED = True
@@ -240,14 +457,16 @@ def init(
 
 
 def force_flush(timeout_millis: int = 30000) -> bool:
-    """Flush buffered spans and metrics without shutting down providers."""
+    """Flush buffered spans, logs, and metrics without shutting down providers."""
     with _INIT_LOCK:
-        tp, tp_owned, procs, mp = _TRACER_PROVIDER, _TRACER_OWNED, list(_ATTACHED_PROCESSORS), _METER_PROVIDER
+        tp, tp_owned, procs = _TRACER_PROVIDER, _TRACER_OWNED, list(_ATTACHED_PROCESSORS)
+        mp, lp = _METER_PROVIDER, _LOGGER_PROVIDER
 
     ok = True
     targets: list[Any] = ([tp] if tp_owned else procs) if tp is not None else []
-    if mp is not None:
-        targets.append(mp)
+    for extra in (lp, mp):
+        if extra is not None:
+            targets.append(extra)
     for target in targets:
         try:
             if target.force_flush(timeout_millis) is False:
@@ -259,19 +478,25 @@ def force_flush(timeout_millis: int = 30000) -> bool:
 
 
 def shutdown() -> None:
-    """Flush and shut down SDK-managed tracing and metrics resources without closing host providers."""
-    global _TRACER_PROVIDER, _TRACER_OWNED, _ATTACHED_PROCESSORS, _SHUTDOWN_TRACER_PROVIDER, _METER_PROVIDER
+    """Flush and shut down SDK-managed tracing, logs, and metrics resources without closing host providers."""
+    global _INITIALIZED, _TRACER_PROVIDER, _TRACER_OWNED, _ATTACHED_PROCESSORS
+    global _SHUTDOWN_TRACER_PROVIDER, _METER_PROVIDER, _LOGGER_PROVIDER
 
     with _INIT_LOCK:
-        tp, tp_owned, procs, mp = _TRACER_PROVIDER, _TRACER_OWNED, list(_ATTACHED_PROCESSORS), _METER_PROVIDER
-        _TRACER_PROVIDER, _TRACER_OWNED, _ATTACHED_PROCESSORS, _METER_PROVIDER = None, False, [], None
-        if tp is not None:
+        tp, tp_owned, procs = _TRACER_PROVIDER, _TRACER_OWNED, list(_ATTACHED_PROCESSORS)
+        mp, lp = _METER_PROVIDER, _LOGGER_PROVIDER
+        _INITIALIZED = False
+        _TRACER_PROVIDER, _TRACER_OWNED, _ATTACHED_PROCESSORS = None, False, []
+        _METER_PROVIDER, _LOGGER_PROVIDER = None, None
+        if tp is not None and tp_owned:
             _SHUTDOWN_TRACER_PROVIDER = tp
+        _restore_loongsuite_capture_policy()
         _decorators._reset_runtime_config()
 
     targets: list[Any] = ([tp] if tp_owned else procs) if tp is not None else []
-    if mp is not None:
-        targets.append(mp)
+    for extra in (lp, mp):
+        if extra is not None:
+            targets.append(extra)
     for target in targets:
         try:
             target.shutdown()

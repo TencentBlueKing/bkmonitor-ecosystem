@@ -260,21 +260,66 @@ def _apply_llm_choices(invocation: LLMInvocation, choices: list[Any], *, capture
         invocation.output_messages = output_msgs
 
 
-def _populate_llm_output(
-    invocation: LLMInvocation,
-    result: Any,
-    *,
-    capture_content: bool,
-    backfill_request_model: bool = False,
-) -> None:
+def _choice_has_output(choice: Any) -> bool:
+    delta = _get_field(choice, "delta") or _get_field(choice, "message")
+    if delta is None:
+        return False
+    for key in ("content", "reasoning_content", "reasoning", "audio", "tool_calls"):
+        if _get_field(delta, key) not in (None, "", [], {}):
+            return True
+    return False
+
+
+def _chunk_has_new_output(chunk: Any) -> bool:
+    """Return True only when a stream frame carries new text, reasoning, audio, or tool_calls."""
+    if chunk is None or chunk == "" or chunk == b"":
+        return False
+    if isinstance(chunk, str | bytes | bytearray):
+        return True
+    raw_choices = _get_field(chunk, "choices")
+    if raw_choices is not None:
+        return any(_choice_has_output(c) for c in (_as_list(raw_choices) or []))
+    if _get_field(chunk, "usage") is not None and _get_field(chunk, "content") is None:
+        return _get_field(chunk, "text") not in (None, "")
+    return True
+
+
+def _extract_finish_reasons(choices: list[Any]) -> list[str]:
+    reasons: list[str] = []
+    for choice in choices:
+        fr = _enum_or_str(_get_field(choice, "finish_reason"))
+        if fr:
+            reasons.append(fr)
+    return reasons
+
+
+def _observe_llm_stream_chunk(invocation: LLMInvocation, chunk: Any) -> None:
+    """Extract response metadata and latest usage from each stream frame regardless of capture_content."""
+    if chunk is None or isinstance(chunk, str | bytes | bytearray):
+        return
+    resp_model = _enum_or_str(_get_field(chunk, "model"))
+    if resp_model:
+        invocation.response_model_name = resp_model
+    resp_id = _enum_or_str(_get_field(chunk, "id"))
+    if resp_id:
+        invocation.response_id = resp_id
+    usage = _get_field(chunk, "usage")
+    if usage is not None:
+        _apply_llm_usage(invocation, usage)
+    choices = _as_list(_get_field(chunk, "choices"))
+    if choices:
+        reasons = _extract_finish_reasons(choices)
+        if reasons:
+            invocation.finish_reasons = reasons
+
+
+def _populate_llm_output(invocation: LLMInvocation, result: Any, *, capture_content: bool) -> None:
     """Populate response metadata, OpenAI-compatible output messages, and token usage on LLMInvocation."""
     if result is None:
         return
     resp_model = _enum_or_str(_get_field(result, "model"))
     if resp_model:
         invocation.response_model_name = resp_model
-        if backfill_request_model:
-            invocation.request_model = resp_model
     resp_id = _enum_or_str(_get_field(result, "id"))
     if resp_id:
         invocation.response_id = resp_id
@@ -287,20 +332,13 @@ def _populate_llm_output(
         invocation.output_messages = _to_output_messages(result)
 
 
-def _populate_embedding_output(
-    invocation: EmbeddingInvocation,
-    result: Any,
-    *,
-    backfill_request_model: bool = False,
-) -> None:
+def _populate_embedding_output(invocation: EmbeddingInvocation, result: Any) -> None:
     if result is None:
         return
     resp_model = _enum_or_str(_get_field(result, "model"))
     if resp_model:
         invocation.response_model_name = resp_model
         invocation.attributes["gen_ai.response.model"] = resp_model
-        if backfill_request_model:
-            invocation.request_model = resp_model
     usage = _get_field(result, "usage")
     in_tok = _safe_int(_get_field(usage, "prompt_tokens"))
     if in_tok is None:

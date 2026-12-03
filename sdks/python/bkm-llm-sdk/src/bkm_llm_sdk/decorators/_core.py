@@ -34,7 +34,9 @@ from . import _state
 from ._messages import (
     _TOOL_CALL_ID_PARAMS,
     _bind_args,
+    _chunk_has_new_output,
     _format_parts_messages,
+    _observe_llm_stream_chunk,
     _populate_embedding_output,
     _populate_llm_input,
     _populate_llm_output,
@@ -84,7 +86,6 @@ class _CallState:
     span: Span | None
     ctx: Any
     tok: object | None
-    backfill_model: bool = False
 
 
 def _get_handler() -> ExtendedTelemetryHandler:
@@ -249,11 +250,10 @@ def _start_handler_call(
     if op == "chat":
         inv = LLMInvocation(request_model=spec.model, provider=spec.provider, attributes=extra_attrs)
         _populate_llm_input(inv, bound, capture_content=capture)
-        backfill = not bool(inv.request_model)
-        if backfill:
-            inv.request_model = spec.target_name
         handler.start_llm(inv, context=parent_ctx)
-        return _CallState(handler, inv, inv.span, context.get_current(), None, backfill)
+        if not inv.request_model and inv.span is not None:
+            inv.span.update_name(spec.default_span_name)
+        return _CallState(handler, inv, inv.span, context.get_current(), None)
     if op == "invoke_agent":
         in_msgs, sys_parts = (
             _to_input_messages(_select_agent_input(bound, var_pos_param=spec.var_pos)) if capture else ([], [])
@@ -280,10 +280,14 @@ def _start_handler_call(
         return _CallState(handler, inv_tl, inv_tl.span, context.get_current(), None)
     explicit_model = spec.model or (str(bound.get("model")) if bound.get("model") else None)
     inv_emb = EmbeddingInvocation(
-        request_model=explicit_model or spec.target_name, provider=spec.provider, attributes=extra_attrs
+        request_model=explicit_model,  # type: ignore[arg-type]
+        provider=spec.provider,
+        attributes=extra_attrs,
     )
     handler.start_embedding(inv_emb, context=parent_ctx)
-    return _CallState(handler, inv_emb, inv_emb.span, context.get_current(), None, not bool(explicit_model))
+    if not explicit_model and inv_emb.span is not None:
+        inv_emb.span.update_name(spec.default_span_name)
+    return _CallState(handler, inv_emb, inv_emb.span, context.get_current(), None)
 
 
 def _start_generic_span(spec: _CallSpec, parent_ctx: Any, bound: dict[str, Any], capture: bool) -> _CallState:
@@ -325,29 +329,40 @@ def _start_call(spec: _CallSpec, args: tuple[Any, ...], kwargs: dict[str, Any]) 
         return None
 
 
+def _stop_with_fallback_name(span: Any, fallback_name: str, stop_fn: Callable[[], Any]) -> None:
+    if span is None or not callable(getattr(span, "update_name", None)):
+        stop_fn()
+        return
+    orig_update = span.update_name
+    span.update_name = lambda n: orig_update(fallback_name if isinstance(n, str) and n.endswith(" None") else n)
+    try:
+        stop_fn()
+    finally:
+        span.update_name = orig_update
+
+
 def _stop_handler_call(spec: _CallSpec, state: _CallState, result: Any) -> None:
-    assert state.handler is not None
+    handler = state.handler
+    assert handler is not None
     capture = _state._should_capture_content()
     annotated = _consume_annotated_fields(state.span) if state.span is not None else set()
     _clear_annotated_inputs(state.inv, annotated)
     capture_out = capture and "output" not in annotated
     op = spec.operation
     if op == "chat":
-        _populate_llm_output(
-            state.inv, result, capture_content=capture_out, backfill_request_model=state.backfill_model
-        )
-        state.handler.stop_llm(state.inv)
+        _populate_llm_output(state.inv, result, capture_content=capture_out)
+        _stop_with_fallback_name(state.span, spec.default_span_name, lambda: handler.stop_llm(state.inv))
     elif op == "invoke_agent":
         if capture_out and result is not None:
             state.inv.output_messages = _to_output_messages(result)
-        state.handler.stop_invoke_agent(state.inv)
+        handler.stop_invoke_agent(state.inv)
     elif op == "execute_tool":
         if capture_out and result is not None:
             state.inv.tool_call_result = result if isinstance(result, str) else _safe_json(result)
-        state.handler.stop_execute_tool(state.inv)
+        handler.stop_execute_tool(state.inv)
     elif op == "embeddings":
-        _populate_embedding_output(state.inv, result, backfill_request_model=state.backfill_model)
-        state.handler.stop_embedding(state.inv)
+        _populate_embedding_output(state.inv, result)
+        _stop_with_fallback_name(state.span, spec.default_span_name, lambda: handler.stop_embedding(state.inv))
 
 
 def _finish_ok(spec: _CallSpec, state: _CallState, result: Any) -> Any:
@@ -371,19 +386,20 @@ def _finish_ok(spec: _CallSpec, state: _CallState, result: Any) -> Any:
 
 
 def _fail_handler_call(spec: _CallSpec, state: _CallState, exc: BaseException) -> None:
-    assert state.handler is not None
+    handler = state.handler
+    assert handler is not None
     if state.span is not None and state.span.is_recording() and isinstance(exc, Exception):
         state.span.record_exception(exc)
     err = Error(message=str(exc), type=type(exc))
     op = spec.operation
     if op == "chat":
-        state.handler.fail_llm(state.inv, err)
+        _stop_with_fallback_name(state.span, spec.default_span_name, lambda: handler.fail_llm(state.inv, err))
     elif op == "invoke_agent":
-        state.handler.fail_invoke_agent(state.inv, err)
+        handler.fail_invoke_agent(state.inv, err)
     elif op == "execute_tool":
-        state.handler.fail_execute_tool(state.inv, err)
+        handler.fail_execute_tool(state.inv, err)
     elif op == "embeddings":
-        state.handler.fail_embedding(state.inv, err)
+        _stop_with_fallback_name(state.span, spec.default_span_name, lambda: handler.fail_embedding(state.inv, err))
 
 
 def _finish_err(spec: _CallSpec, state: _CallState, exc: BaseException) -> None:
@@ -406,7 +422,7 @@ def _finish_err(spec: _CallSpec, state: _CallState, exc: BaseException) -> None:
         _end_span_safe(state.span)
 
 
-def _detach_gen_start(spec: _CallSpec, state: _CallState) -> tuple[bool, int]:
+def _detach_gen_start(spec: _CallSpec, state: _CallState) -> tuple[bool, int | None]:
     if state.handler is not None and state.inv is not None:
         if spec.operation == "chat":
             state.handler.detach_llm_context(state.inv)
@@ -417,25 +433,27 @@ def _detach_gen_start(spec: _CallSpec, state: _CallState) -> tuple[bool, int]:
         _detach(state.tok)
     state.tok = None
     capture = _state._should_capture_content()
-    return capture, (_state._max_stream_capture_chars() if capture else 0)
+    return capture, (_state._max_stream_capture_chars() if capture else None)
 
 
 def _capture_chunk(
-    spec: _CallSpec, state: _CallState, chunk: Any, capture: bool, chunks: list[Any], chars: int, max_chars: int
+    spec: _CallSpec,
+    state: _CallState,
+    chunk: Any,
+    capture: bool,
+    chunks: list[Any],
+    chars: int,
+    max_chars: int | None,
 ) -> int:
     try:
-        if (
-            spec.operation == "chat"
-            and state.inv is not None
-            and state.inv.monotonic_first_token_s is None
-            and chunk is not None
-            and chunk != ""
-        ):
-            state.inv.monotonic_first_token_s = timeit.default_timer()
-        if not capture or chars >= max_chars:
+        if spec.operation == "chat" and state.inv is not None:
+            _observe_llm_stream_chunk(state.inv, chunk)
+            if state.inv.monotonic_first_token_s is None and _chunk_has_new_output(chunk):
+                state.inv.monotonic_first_token_s = timeit.default_timer()
+        if not capture or (max_chars is not None and chars >= max_chars):
             return chars
         if isinstance(chunk, str):
-            piece = chunk[: max_chars - chars]
+            piece = chunk[: max_chars - chars] if max_chars is not None else chunk
             chunks.append(piece)
             return chars + len(piece)
         if len(chunks) < 256:
@@ -460,49 +478,125 @@ def _finalize_gen(
     _finish_ok(spec, state, final_val)
 
 
+def _start_gen_iter(func: Callable[..., Any], ctx: Any, args: tuple[Any, ...], kwargs: dict[str, Any]) -> Any:
+    step_tok = context.attach(ctx)
+    try:
+        return func(*args, **kwargs)
+    finally:
+        _detach(step_tok)
+
+
+def _resume_sync(it: Any, ctx: Any, send_val: Any, thrown: BaseException | None) -> Any:
+    step_tok = context.attach(ctx)
+    try:
+        if thrown is not None:
+            return it.throw(thrown)
+        if send_val is None:
+            return next(it)
+        return it.send(send_val)
+    finally:
+        _detach(step_tok)
+
+
+async def _resume_async(it: Any, ctx: Any, send_val: Any, thrown: BaseException | None) -> Any:
+    step_tok = context.attach(ctx)
+    try:
+        if thrown is not None:
+            return await it.athrow(thrown)
+        if send_val is None:
+            return await anext(it)
+        return await it.asend(send_val)
+    finally:
+        _detach(step_tok)
+
+
+def _close_sync_gen(it: Any, ctx: Any) -> None:
+    if it is not None and callable(getattr(it, "close", None)):
+        step_tok = context.attach(ctx)
+        try:
+            it.close()
+        finally:
+            _detach(step_tok)
+
+
+async def _close_async_gen(it: Any, ctx: Any) -> None:
+    if it is not None and callable(getattr(it, "aclose", None)):
+        step_tok = context.attach(ctx)
+        try:
+            await it.aclose()
+        finally:
+            _detach(step_tok)
+
+
+async def _drive_async_gen(
+    func: Callable[..., Any], spec: _CallSpec, state: _CallState, args: tuple[Any, ...], kwargs: dict[str, Any]
+) -> AsyncIterator[Any]:
+    capture, max_chars = _detach_gen_start(spec, state)
+    chunks: list[Any] = []
+    chars, err, it = 0, None, None
+    try:
+        it = _start_gen_iter(func, state.ctx, args, kwargs)
+        send_val: Any = None
+        thrown: BaseException | None = None
+        while True:
+            try:
+                chunk = await _resume_async(it, state.ctx, send_val, thrown)
+            except StopAsyncIteration:
+                break
+            thrown = None
+            chars = _capture_chunk(spec, state, chunk, capture, chunks, chars, max_chars)
+            try:
+                send_val = yield chunk
+            except GeneratorExit:
+                raise
+            except BaseException as exc:
+                send_val = None
+                thrown = exc
+    except GeneratorExit:
+        try:
+            await _close_async_gen(it, state.ctx)
+        except BaseException as exc:
+            err = exc
+            raise
+        raise
+    except BaseException as exc:
+        err = exc
+        raise
+    finally:
+        _finalize_gen(spec, state, err, capture, chunks)
+
+
+async def _step_async_driver(driver: Any, send_val: Any, thrown: BaseException | None) -> Any:
+    if thrown is not None:
+        return await driver.athrow(thrown)
+    if send_val is None:
+        return await anext(driver)
+    return await driver.asend(send_val)
+
+
 def _wrap_async_gen(func: Callable[..., Any], spec: _CallSpec) -> Any:
     @functools.wraps(func)
     async def async_gen_wrapper(*args: Any, **kwargs: Any) -> AsyncIterator[Any]:
         state = _start_call(spec, args, kwargs)
-        if state is None:
-            async for item in func(*args, **kwargs):
-                yield item
-            return
-        capture, max_chars = _detach_gen_start(spec, state)
-        chunks: list[Any] = []
-        chars, err, it = 0, None, None
-        try:
-            step_tok = context.attach(state.ctx)
+        driver = func(*args, **kwargs) if state is None else _drive_async_gen(func, spec, state, args, kwargs)
+        send_val: Any = None
+        thrown: BaseException | None = None
+        while True:
             try:
-                it = func(*args, **kwargs)
-            finally:
-                _detach(step_tok)
-            while True:
-                step_tok = context.attach(state.ctx)
-                try:
-                    chunk = await anext(it)
-                except StopAsyncIteration:
-                    break
-                finally:
-                    _detach(step_tok)
-                chars = _capture_chunk(spec, state, chunk, capture, chunks, chars, max_chars)
-                yield chunk
-        except GeneratorExit:
-            if it is not None and callable(getattr(it, "aclose", None)):
-                step_tok = context.attach(state.ctx)
-                try:
-                    await it.aclose()
-                except BaseException as exc:
-                    err = exc
-                    raise
-                finally:
-                    _detach(step_tok)
-            raise
-        except BaseException as exc:
-            err = exc
-            raise
-        finally:
-            _finalize_gen(spec, state, err, capture, chunks)
+                chunk = await _step_async_driver(driver, send_val, thrown)
+            except StopAsyncIteration:
+                break
+            thrown = None
+            try:
+                send_val = yield chunk
+            except GeneratorExit:
+                aclose = getattr(driver, "aclose", None)
+                if callable(aclose):
+                    await aclose()
+                raise
+            except BaseException as exc:
+                send_val = None
+                thrown = exc
 
     return async_gen_wrapper
 
@@ -512,37 +606,34 @@ def _wrap_sync_gen(func: Callable[..., Any], spec: _CallSpec) -> Any:
     def sync_gen_wrapper(*args: Any, **kwargs: Any) -> Iterator[Any]:
         state = _start_call(spec, args, kwargs)
         if state is None:
-            yield from func(*args, **kwargs)
-            return
+            return (yield from func(*args, **kwargs))
         capture, max_chars = _detach_gen_start(spec, state)
         chunks: list[Any] = []
         chars, err, it = 0, None, None
         try:
-            step_tok = context.attach(state.ctx)
-            try:
-                it = func(*args, **kwargs)
-            finally:
-                _detach(step_tok)
+            it = _start_gen_iter(func, state.ctx, args, kwargs)
+            send_val: Any = None
+            thrown: BaseException | None = None
             while True:
-                step_tok = context.attach(state.ctx)
                 try:
-                    chunk = next(it)
-                except StopIteration:
-                    break
-                finally:
-                    _detach(step_tok)
+                    chunk = _resume_sync(it, state.ctx, send_val, thrown)
+                except StopIteration as done:
+                    return done.value
+                thrown = None
                 chars = _capture_chunk(spec, state, chunk, capture, chunks, chars, max_chars)
-                yield chunk
-        except GeneratorExit:
-            if it is not None and callable(getattr(it, "close", None)):
-                step_tok = context.attach(state.ctx)
                 try:
-                    it.close()
-                except BaseException as exc:
-                    err = exc
+                    send_val = yield chunk
+                except GeneratorExit:
                     raise
-                finally:
-                    _detach(step_tok)
+                except BaseException as exc:
+                    send_val = None
+                    thrown = exc
+        except GeneratorExit:
+            try:
+                _close_sync_gen(it, state.ctx)
+            except BaseException as exc:
+                err = exc
+                raise
             raise
         except BaseException as exc:
             err = exc

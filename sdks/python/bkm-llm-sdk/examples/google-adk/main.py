@@ -29,9 +29,9 @@ from google.genai import types
 
 APP_NAME = "bkmonitor-llm-sdk-google-adk"
 
-SYSTEM_PROMPT = "你是专业气象与出行顾问，必须先调用 get_weather 工具获取城市实时天气后再回答用户问题。\n" + (
-    "请结合城市气候特征、湿度、风力与体感温度给出严谨、分点且简明的出行与穿衣建议。" * 60
-)
+_BASE_SYSTEM_PROMPT = "你是专业气象与出行顾问，必须先调用 get_weather 工具获取城市实时天气后再回答用户问题。"
+_CACHE_TEST_SUFFIX = "\n" + "请结合城市气候特征、湿度、风力与体感温度给出严谨、分点且简明的出行与穿衣建议。" * 60
+SYSTEM_PROMPT = _BASE_SYSTEM_PROMPT + (_CACHE_TEST_SUFFIX if os.getenv("EXERCISE_PROMPT_CACHE") == "1" else "")
 
 
 def get_weather(city: str) -> dict[str, object]:
@@ -51,6 +51,27 @@ def get_weather(city: str) -> dict[str, object]:
     }
 
 
+class _NormalizedUsageLiteLlm(LiteLlm):
+    """Avoid double-counting OpenAI reasoning_tokens in ADK's candidates + thoughts sum."""
+
+    async def generate_content_async(self, llm_request, stream: bool = False):
+        async for response in super().generate_content_async(llm_request, stream=stream):
+            usage = getattr(response, "usage_metadata", None)
+            if usage is not None:
+                thoughts = usage.thoughts_token_count or 0
+                candidates = usage.candidates_token_count
+                prompt = usage.prompt_token_count or 0
+                total = usage.total_token_count
+                if (
+                    thoughts > 0
+                    and candidates is not None
+                    and candidates >= thoughts
+                    and (total is None or prompt + candidates == total)
+                ):
+                    usage.candidates_token_count = candidates - thoughts
+            yield response
+
+
 def _build_model() -> LiteLlm:
     if os.getenv("DASHSCOPE_API_KEY") and not os.getenv("OPENAI_API_KEY"):
         model_name = os.getenv("LLM_MODEL", "dashscope/qwen-plus")
@@ -65,7 +86,7 @@ def _build_model() -> LiteLlm:
     kwargs: dict[str, object] = {"model": model_name, "api_key": api_key, "temperature": 0.0}
     if base_url:
         kwargs["base_url"] = base_url
-    return LiteLlm(**kwargs)
+    return _NormalizedUsageLiteLlm(**kwargs)
 
 
 def _extract_text(content: object) -> str:
@@ -91,7 +112,7 @@ async def run_multi_turn(turns: list[str], user_id: str, session_id: str) -> Non
     await session_service.create_session(app_name=APP_NAME, user_id=user_id, session_id=session_id)
     runner = Runner(app_name=APP_NAME, agent=agent, session_service=session_service)
 
-    async with bkm_llm_sdk.trace_context(user_id=user_id):
+    async with bkm_llm_sdk.trace_context(session_id=session_id, user_id=user_id):
         for idx, prompt in enumerate(turns, 1):
             user_message = types.Content(role="user", parts=[types.Part(text=prompt)])
             answer = ""
