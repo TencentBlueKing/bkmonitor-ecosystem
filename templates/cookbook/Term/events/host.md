@@ -15,8 +15,8 @@
 | `event.count` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `int` | 事件数 | `1` |
 | `type` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `string` | 事件等级 | `"Warning"` |
 | `dimensions.bk_biz_id` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `string` | 业务 ID | `"123"` |
-| `dimensions.bk_target_ip` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `string` | 目标主机 IP | `"192.0.2.10"` |
-| `dimensions.ip` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `string` | 主机 IP | `"192.0.2.10"` |
+| `dimensions.bk_target_ip` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `string` | 目标主机 IP | `"127.0.0.1"` |
+| `dimensions.ip` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `string` | 主机 IP | `"127.0.0.1"` |
 | `dimensions.bk_target_cloud_id` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `string` | 目标管控区域 ID | `"0"` |
 | `dimensions.bk_cloud_id` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `string` | 管控区域 ID | `"0"` |
 

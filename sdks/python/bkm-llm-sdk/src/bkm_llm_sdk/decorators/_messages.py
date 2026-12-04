@@ -78,7 +78,7 @@ def _json_safe(value: Any) -> Any:
         return value
     try:
         return json.loads(json.dumps(value, ensure_ascii=False, default=_safe_str))
-    except Exception:
+    except Exception:  # pylint: disable=broad-except
         return _safe_json(value)
 
 
