@@ -53,7 +53,7 @@ jobs:
         run: |
           set -euo pipefail
           has_release="$(gh api --paginate "repos/${{ github.repository }}/releases" \
-            --jq '[.[] | select(.draft == false and (.tag_name | startswith("sdks/python/bkm-llm-sdk/v")))] | length' \
+            --jq '[.[] | select(.draft == false and .prerelease == false and ((.tag_name // "") | startswith("sdks/python/bkm-llm-sdk/v")))] | length' \
             | awk '{s+=$1} END {print s+0}')"
           if [[ "${has_release}" -eq 0 ]]; then
             pkg_version="$(python3 -c 'import tomllib; print(tomllib.load(open("sdks/python/bkm-llm-sdk/pyproject.toml", "rb"))["project"]["version"])')"
