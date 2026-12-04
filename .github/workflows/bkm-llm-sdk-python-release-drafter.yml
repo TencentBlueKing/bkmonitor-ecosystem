@@ -17,15 +17,58 @@ on:
 permissions: {}
 
 jobs:
-  update_release_draft:
+  autolabel:
+    if: github.event_name == 'pull_request_target'
     permissions:
-      contents: write
+      contents: read
       pull-requests: write
     runs-on: ubuntu-latest
     steps:
       - uses: release-drafter/release-drafter@v6
         with:
           config-name: release-drafter-bkm-llm-sdk-python.yml
+          disable-releaser: true
           disable-autolabeler: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  update_release_draft:
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/master'
+    permissions:
+      contents: write
+      pull-requests: read
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout SDK package manifest
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            sdks/python/bkm-llm-sdk/pyproject.toml
+          sparse-checkout-cone-mode: false
+
+      - name: Resolve initial baseline version
+        id: baseline
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          has_release="$(gh api --paginate "repos/${{ github.repository }}/releases" \
+            --jq '[.[] | select(.draft == false and (.tag_name | startswith("sdks/python/bkm-llm-sdk/v")))] | length' \
+            | awk '{s+=$1} END {print s+0}')"
+          if [[ "${has_release}" -eq 0 ]]; then
+            pkg_version="$(python3 -c 'import tomllib; print(tomllib.load(open("sdks/python/bkm-llm-sdk/pyproject.toml", "rb"))["project"]["version"])')"
+            echo "No published bkm-llm-sdk release found; using package version ${pkg_version} as initial draft baseline."
+            echo "version=${pkg_version}" >> "${GITHUB_OUTPUT}"
+          else
+            echo "Found ${has_release} published bkm-llm-sdk release(s); delegating version bump to Release Drafter."
+            echo "version=" >> "${GITHUB_OUTPUT}"
+          fi
+
+      - uses: release-drafter/release-drafter@v6
+        with:
+          config-name: release-drafter-bkm-llm-sdk-python.yml
+          disable-autolabeler: true
+          commitish: master
+          version: ${{ steps.baseline.outputs.version }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
