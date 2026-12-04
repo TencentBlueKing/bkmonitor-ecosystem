@@ -1,0 +1,90 @@
+name: bkm-llm-sdk (Python) - Code Quality
+
+on:
+  push:
+    branches:
+      - master
+    paths:
+      - "sdks/python/bkm-llm-sdk/**"
+      - ".pre-commit-config.yaml"
+      - ".github/workflows/bkm-llm-sdk-python-code-quality.yml"
+  pull_request:
+    branches:
+      - master
+    paths:
+      - "sdks/python/bkm-llm-sdk/**"
+      - ".pre-commit-config.yaml"
+      - ".github/workflows/bkm-llm-sdk-python-code-quality.yml"
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  code_quality:
+    name: Pre-commit, Ruff & Mypy
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install uv and Python 3.12
+        uses: astral-sh/setup-uv@v7
+        with:
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: "sdks/python/bkm-llm-sdk/pyproject.toml"
+
+      - name: Install SDK dev dependencies
+        working-directory: sdks/python/bkm-llm-sdk
+        run: uv sync --extra dev
+
+      - name: Run pre-commit on bkm-llm-sdk files
+        shell: bash
+        env:
+          SKIP: check-pre-ci,lint-md-local,make-render,make-lint
+        run: |
+          set -euo pipefail
+          SDK_DIR="sdks/python/bkm-llm-sdk"
+          FILES=()
+
+          if [[ "${{ github.event_name }}" == "pull_request" ]]; then
+            BASE_SHA="${{ github.event.pull_request.base.sha }}"
+            mapfile -t FILES < <(git -c core.quotePath=false diff --name-only --diff-filter=ACMR "${BASE_SHA}...HEAD" -- "${SDK_DIR}")
+          elif [[ "${{ github.event_name }}" == "push" ]]; then
+            FROM_SHA="${{ github.event.before }}"
+            TO_SHA="${{ github.sha }}"
+            if [[ -n "${FROM_SHA}" && "${FROM_SHA}" != "0000000000000000000000000000000000000000" ]] && git cat-file -e "${FROM_SHA}^{commit}" 2>/dev/null; then
+              mapfile -t FILES < <(git -c core.quotePath=false diff --name-only --diff-filter=ACMR "${FROM_SHA}" "${TO_SHA}" -- "${SDK_DIR}")
+            elif git rev-parse HEAD^ >/dev/null 2>&1; then
+              mapfile -t FILES < <(git -c core.quotePath=false diff --name-only --diff-filter=ACMR HEAD^ HEAD -- "${SDK_DIR}")
+            fi
+          fi
+
+          if [[ ${#FILES[@]} -eq 0 ]]; then
+            echo "No incremental ${SDK_DIR} diff detected (workflow/config change or manual dispatch); scanning all tracked files under ${SDK_DIR}."
+            mapfile -t FILES < <(git -c core.quotePath=false ls-files "${SDK_DIR}")
+          fi
+
+          echo "Files to scan (${#FILES[@]}):"
+          printf '  - %s\n' "${FILES[@]}"
+
+          uvx pre-commit run --show-diff-on-failure --color=always --verbose --files "${FILES[@]}"
+
+      - name: Run Ruff lint
+        working-directory: sdks/python/bkm-llm-sdk
+        run: uv run ruff check src tests
+
+      - name: Run Ruff format check
+        working-directory: sdks/python/bkm-llm-sdk
+        run: uv run ruff format --check src tests
+
+      - name: Run Mypy type check
+        working-directory: sdks/python/bkm-llm-sdk
+        run: uv run mypy src
