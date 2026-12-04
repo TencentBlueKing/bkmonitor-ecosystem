@@ -1,0 +1,74 @@
+name-template: "sdks/python/bkm-llm-sdk v$RESOLVED_VERSION"
+tag-template: "sdks/python/bkm-llm-sdk/v$RESOLVED_VERSION"
+tag-prefix: "sdks/python/bkm-llm-sdk/v"
+include-paths:
+  - "sdks/python/bkm-llm-sdk/"
+
+change-template: "- $TITLE @$AUTHOR (#$NUMBER)"
+change-title-escapes: '\<*_&'
+category-template: "### $TITLE"
+
+version-resolver:
+  major:
+    labels:
+      - "breaking-change"
+  minor:
+    labels:
+      - "feat"
+  patch:
+    labels:
+      - "fix"
+  default: patch
+
+exclude-labels:
+  - "skip-changelog"
+
+autolabeler:
+  - label: "breaking-change"
+    title: "/^[a-z]+(\\([^)]+\\))?!: .*/"
+    body: "/.*BREAKING CHANGE.*/"
+  - label: "skip-changelog"
+    title: "/^(docs|chore)(\\([^)]+\\))?: release\\b.*/"
+  - label: "feat"
+    title: "/^feat(\\([^)]+\\))?!?: .*/"
+  - label: "fix"
+    title: "/^fix(\\([^)]+\\))?!?: .*/"
+  - label: "enhancement"
+    title: "/^(perf|refactor)(\\([^)]+\\))?!?: .*/"
+  - label: "documentation"
+    title: "/^docs(\\([^)]+\\))?!?: .*/"
+  - label: "maintenance"
+    title: "/^(chore|ci|build|style|test)(\\([^)]+\\))?!?: .*/"
+
+categories:
+  - title: "🔥 Breaking Changes"
+    labels:
+      - "breaking-change"
+  - title: "🚀 New Features"
+    labels:
+      - "feat"
+  - title: "🐛 Bug Fixes"
+    labels:
+      - "fix"
+  - title: "✨ Improvements"
+    labels:
+      - "enhancement"
+  - title: "📚 Documentation"
+    labels:
+      - "documentation"
+  - title: "🍃 Maintenance"
+    labels:
+      - "maintenance"
+
+replacers:
+  - search: '/\s*--story=\d+/g'
+    replace: ""
+  - search: '/\n?\*\*Full Changelog\*\*: https:\/\/github\.com\/[^\n]+\/compare\/\.\.\.[^\n]+/'
+    replace: ""
+
+template: |
+  ## sdks/python/bkm-llm-sdk v$RESOLVED_VERSION
+
+  $CHANGES
+
+  **Full Changelog**: https://github.com/$OWNER/$REPOSITORY/compare/$PREVIOUS_TAG...sdks/python/bkm-llm-sdk/v$RESOLVED_VERSION
