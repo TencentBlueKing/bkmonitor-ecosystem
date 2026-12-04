@@ -1,0 +1,11 @@
+[project]
+name = "weather-agent-decorators"
+version = "0.1.0"
+requires-python = ">=3.10"
+dependencies = [
+    "bkm-llm-sdk",
+    "requests>=2.31.0",
+]
+
+[tool.uv.sources]
+bkm-llm-sdk = { path = "../..", editable = true }

@@ -1,0 +1,87 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "bkm-llm-sdk"
+version = "0.2.4"
+description = "BlueKing Monitor Python SDK for LLM & Agent observability based on LoongSuite OpenTelemetry."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.10"
+dependencies = [
+    "loongsuite-distro>=0.9.0",
+    "loongsuite-otel-util-genai>=0.9.0",
+    "opentelemetry-api>=1.31.0",
+    "opentelemetry-sdk>=1.31.0",
+    "opentelemetry-exporter-otlp-proto-http>=1.31.0",
+    "opentelemetry-processor-baggage>=0.52b0",
+]
+
+[project.optional-dependencies]
+google-adk = ["loongsuite-instrumentation-google-adk>=0.9.0"]
+langchain = ["loongsuite-instrumentation-langchain>=0.9.0"]
+langgraph = ["loongsuite-instrumentation-langgraph>=0.9.0"]
+litellm = ["loongsuite-instrumentation-litellm>=0.9.0"]
+agentscope = ["loongsuite-instrumentation-agentscope>=0.9.0"]
+dashscope = ["loongsuite-instrumentation-dashscope>=0.9.0"]
+crewai = ["loongsuite-instrumentation-crewai>=0.9.0"]
+qwen-agent = ["loongsuite-instrumentation-qwen-agent>=0.9.0"]
+all = [
+    "loongsuite-instrumentation-google-adk>=0.9.0",
+    "loongsuite-instrumentation-langchain>=0.9.0",
+    "loongsuite-instrumentation-langgraph>=0.9.0",
+    "loongsuite-instrumentation-litellm>=0.9.0",
+    "loongsuite-instrumentation-agentscope>=0.9.0",
+    "loongsuite-instrumentation-dashscope>=0.9.0",
+    "loongsuite-instrumentation-crewai>=0.9.0",
+    "loongsuite-instrumentation-qwen-agent>=0.9.0",
+]
+dev = [
+    "mypy>=1.10.0",
+    "pytest>=7.0",
+    "ruff>=0.8.0",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/bkm_llm_sdk"]
+
+[tool.hatch.build.targets.sdist]
+only-include = [
+    "src/bkm_llm_sdk",
+    "tests",
+    "README.md",
+    "LICENSE",
+    "pyproject.toml",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+target-version = "py310"
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "C90"]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 10
+
+[tool.ruff.lint.per-file-ignores]
+"examples/*/main.py" = ["E402", "E501"]
+"tests/*.py" = ["B018", "UP028", "C901"]
+
+[tool.mypy]
+python_version = "3.10"
+files = ["src"]
+check_untyped_defs = true
+no_implicit_optional = true
+warn_unused_ignores = true
+
+[[tool.mypy.overrides]]
+module = [
+    "loongsuite.*",
+    "opentelemetry.*",
+]
+ignore_missing_imports = true

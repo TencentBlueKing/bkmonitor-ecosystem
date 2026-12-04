@@ -1,0 +1,18 @@
+[project]
+name = "weather-agent-qwen-agent"
+version = "0.1.0"
+requires-python = ">=3.10"
+dependencies = [
+    "bkm-llm-sdk[qwen-agent]",
+    "qwen-agent[python_executor]>=0.0.18",
+    "numpy",
+    "soundfile",
+    "tqdm",
+    "python-dateutil",
+]
+
+[tool.uv]
+constraint-dependencies = ["charset-normalizer!=3.5.3"]
+
+[tool.uv.sources]
+bkm-llm-sdk = { path = "../..", editable = true }
