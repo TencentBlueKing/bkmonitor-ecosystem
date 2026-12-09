@@ -8,15 +8,15 @@
 
 | 产品 | Python Package | 完整示例 |
 | --- | --- | --- |
-| LangChain | `bkm-llm-sdk[langchain]` | [examples/langchain](examples/langchain) |
-| LangGraph | `bkm-llm-sdk[langgraph,langchain]` | [examples/langgraph](examples/langgraph) |
-| LiteLLM | `bkm-llm-sdk[litellm]` | [examples/litellm](examples/litellm) |
-| AgentScope | `bkm-llm-sdk[agentscope]` | [examples/agentscope](examples/agentscope) |
+| LangChain | `bkm-llm-sdk[langchain]` | [examples/langchain](https://github.com/TencentBlueKing/bkmonitor-ecosystem/tree/master/sdks/python/bkm-llm-sdk/examples/langchain) |
+| LangGraph | `bkm-llm-sdk[langgraph,langchain]` | [examples/langgraph](https://github.com/TencentBlueKing/bkmonitor-ecosystem/tree/master/sdks/python/bkm-llm-sdk/examples/langgraph) |
+| LiteLLM | `bkm-llm-sdk[litellm]` | [examples/litellm](https://github.com/TencentBlueKing/bkmonitor-ecosystem/tree/master/sdks/python/bkm-llm-sdk/examples/litellm) |
+| AgentScope | `bkm-llm-sdk[agentscope]` | [examples/agentscope](https://github.com/TencentBlueKing/bkmonitor-ecosystem/tree/master/sdks/python/bkm-llm-sdk/examples/agentscope) |
 | DashScope | `bkm-llm-sdk[dashscope]` | — |
-| CrewAI | `bkm-llm-sdk[crewai,litellm]` | [examples/crewai](examples/crewai) |
-| Qwen-Agent | `bkm-llm-sdk[qwen-agent]` | [examples/qwen-agent](examples/qwen-agent) |
-| Google ADK | `bkm-llm-sdk[google-adk]` | [examples/google-adk](examples/google-adk) |
-| 其他 Agent（手动插桩） | `bkm-llm-sdk` | [examples/decorators](examples/decorators) |
+| CrewAI | `bkm-llm-sdk[crewai,litellm]` | [examples/crewai](https://github.com/TencentBlueKing/bkmonitor-ecosystem/tree/master/sdks/python/bkm-llm-sdk/examples/crewai) |
+| Qwen-Agent | `bkm-llm-sdk[qwen-agent]` | [examples/qwen-agent](https://github.com/TencentBlueKing/bkmonitor-ecosystem/tree/master/sdks/python/bkm-llm-sdk/examples/qwen-agent) |
+| Google ADK | `bkm-llm-sdk[google-adk]` | [examples/google-adk](https://github.com/TencentBlueKing/bkmonitor-ecosystem/tree/master/sdks/python/bkm-llm-sdk/examples/google-adk) |
+| 其他 Agent（手动插桩） | `bkm-llm-sdk` | [examples/decorators](https://github.com/TencentBlueKing/bkmonitor-ecosystem/tree/master/sdks/python/bkm-llm-sdk/examples/decorators) |
 
 通过 `uv` 安装（Python `3.10+`，以下以 LangChain 为例，按需替换为上表对应包名）：
 
@@ -47,7 +47,7 @@ bkm_llm_sdk.init(
 from langchain_openai import ChatOpenAI
 ```
 
-更多 `init()` 可选参数见 [扩展配置](docs/configuration.md)。
+更多 `init()` 可选参数见 [扩展配置](https://github.com/TencentBlueKing/bkmonitor-ecosystem/blob/master/sdks/python/bkm-llm-sdk/docs/configuration.md)。
 
 ## 0x03 传入会话与用户
 
@@ -64,7 +64,7 @@ with bkm_llm_sdk.trace_context(
     result = agent_app.invoke({"messages": [("user", "查一下深圳天气")]})
 ```
 
-异步、流式及各框架注意事项见 [会话与用户透传](docs/configuration.md#0x02-会话与用户透传)。
+异步、流式及各框架注意事项见 [会话与用户透传](https://github.com/TencentBlueKing/bkmonitor-ecosystem/blob/master/sdks/python/bkm-llm-sdk/docs/configuration.md#0x02-会话与用户透传)。
 
 ## 0x04 手动插桩（其他 Agent）
 
@@ -150,9 +150,9 @@ def handle_request(raw: str) -> str:
     return raw.upper()
 ```
 
-`@embedding`、`@chain`、`@task` 用法及完整参数见 [装饰器参数说明](docs/configuration.md#0x03-装饰器参数说明)。
+`@embedding`、`@chain`、`@task` 用法及完整参数见 [装饰器参数说明](https://github.com/TencentBlueKing/bkmonitor-ecosystem/blob/master/sdks/python/bkm-llm-sdk/docs/configuration.md#0x03-装饰器参数说明)。
 
 ## 0x05 进阶文档
 
-- [扩展配置](docs/configuration.md)：`init()` 常用可选参数、异步/流式会话透传、全部装饰器说明与运行注意事项。
-- [各产品接入示例](examples/README.md)：`8` 个可运行的多轮工具调用示例。
+- [扩展配置](https://github.com/TencentBlueKing/bkmonitor-ecosystem/blob/master/sdks/python/bkm-llm-sdk/docs/configuration.md)：`init()` 常用可选参数、异步/流式会话透传、全部装饰器说明与运行注意事项。
+- [各产品接入示例](https://github.com/TencentBlueKing/bkmonitor-ecosystem/blob/master/sdks/python/bkm-llm-sdk/examples/README.md)：`8` 个可运行的多轮工具调用示例。

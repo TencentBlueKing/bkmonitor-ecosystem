@@ -6,9 +6,23 @@ build-backend = "hatchling.build"
 name = "bkm-llm-sdk"
 version = "0.2.4"
 description = "BlueKing Monitor Python SDK for LLM & Agent observability based on LoongSuite OpenTelemetry."
+authors = [
+    { name = "TencentBlueKing", email = "contactus_bk@tencent.com" },
+]
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.10"
+classifiers = [
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: System :: Monitoring",
+]
 dependencies = [
     "loongsuite-distro>=0.9.0",
     "loongsuite-otel-util-genai>=0.9.0",
@@ -17,6 +31,12 @@ dependencies = [
     "opentelemetry-exporter-otlp-proto-http>=1.31.0",
     "opentelemetry-processor-baggage>=0.52b0",
 ]
+
+[project.urls]
+Homepage = "https://github.com/TencentBlueKing/bkmonitor-ecosystem/tree/master/sdks/python/bkm-llm-sdk"
+Repository = "https://github.com/TencentBlueKing/bkmonitor-ecosystem"
+Documentation = "https://github.com/TencentBlueKing/bkmonitor-ecosystem/blob/master/sdks/python/bkm-llm-sdk/README.md"
+Issues = "https://github.com/TencentBlueKing/bkmonitor-ecosystem/issues"
 
 [project.optional-dependencies]
 google-adk = ["loongsuite-instrumentation-google-adk>=0.9.0"]
