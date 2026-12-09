@@ -11,10 +11,11 @@
 from __future__ import annotations
 
 import pytest
-from opentelemetry import _logs, metrics, trace
+from opentelemetry import metrics, trace
 
 import bkm_llm_sdk
 from bkm_llm_sdk import sdk as sdk_mod
+from bkm_llm_sdk._exporters import otel_logs as _logs
 
 
 @pytest.fixture(autouse=True)

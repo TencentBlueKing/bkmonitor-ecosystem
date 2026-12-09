@@ -22,11 +22,9 @@ from collections.abc import Mapping
 from importlib.metadata import entry_points
 from typing import Any, TypedDict
 
-from opentelemetry import _logs, metrics, trace
 from opentelemetry import context as otel_context
+from opentelemetry import metrics, trace
 from opentelemetry.processor.baggage import BaggageSpanProcessor
-from opentelemetry.sdk._logs import LoggerProvider
-from opentelemetry.sdk._logs.export import BatchLogRecordProcessor
 from opentelemetry.sdk.metrics import MeterProvider
 from opentelemetry.sdk.metrics.export import PeriodicExportingMetricReader
 from opentelemetry.sdk.resources import Resource
@@ -36,11 +34,14 @@ from opentelemetry.sdk.trace.export import BatchSpanProcessor
 from . import decorators as _decorators
 from ._context import trace_context
 from ._exporters import (
+    BatchLogRecordProcessor,
+    LoggerProvider,
     _build_otlp_exporter,
     _build_otlp_log_exporter,
     _build_otlp_metric_exporter,
     _clean_str,
 )
+from ._exporters import otel_logs as _logs
 from .decorators._state import _CONTEXT_ATTRIBUTES_KEY
 from .normalizer import BkGenAiSpanExporter
 

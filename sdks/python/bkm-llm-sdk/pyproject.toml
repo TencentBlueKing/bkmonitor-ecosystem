@@ -57,6 +57,10 @@ only-include = [
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+filterwarnings = [
+    "error",
+    "ignore:The opentelemetry(\\.sdk)?\\._logs module is deprecated:DeprecationWarning:opentelemetry\\.",
+]
 
 [tool.ruff]
 target-version = "py310"
