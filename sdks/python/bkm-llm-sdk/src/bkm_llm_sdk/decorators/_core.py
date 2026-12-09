@@ -20,7 +20,7 @@ from collections.abc import AsyncIterator, Callable, Iterator, Mapping
 from dataclasses import dataclass
 from typing import Any, ParamSpec, TypeVar
 
-from opentelemetry import _logs, baggage, context, metrics, trace
+from opentelemetry import baggage, context, metrics, trace
 from opentelemetry.trace import Span, Status, StatusCode
 from opentelemetry.util.genai.extended_handler import ExtendedTelemetryHandler
 from opentelemetry.util.genai.extended_types import (
@@ -30,6 +30,7 @@ from opentelemetry.util.genai.extended_types import (
 )
 from opentelemetry.util.genai.types import Error, LLMInvocation
 
+from .._exporters import otel_logs as _logs
 from . import _state
 from ._messages import (
     _TOOL_CALL_ID_PARAMS,

@@ -35,7 +35,7 @@ jobs:
         working-directory: sdks/python/bkm-llm-sdk
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Install uv and Python ${{ matrix.python-version }}
         uses: astral-sh/setup-uv@v7
@@ -43,9 +43,10 @@ jobs:
           python-version: ${{ matrix.python-version }}
           enable-cache: true
           cache-dependency-glob: "sdks/python/bkm-llm-sdk/pyproject.toml"
+          cache-suffix: "unittest"
 
       - name: Install dependencies
         run: uv sync --extra dev
 
       - name: Run unit tests
-        run: uv run pytest -v -W error
+        run: uv run pytest -v

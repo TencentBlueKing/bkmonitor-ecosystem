@@ -20,8 +20,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
-from opentelemetry import _logs, baggage, metrics, trace
-from opentelemetry.sdk._logs import LoggerProvider
+from opentelemetry import baggage, metrics, trace
 from opentelemetry.sdk.metrics import MeterProvider
 from opentelemetry.sdk.metrics.export import PeriodicExportingMetricReader
 from opentelemetry.sdk.trace import TracerProvider
@@ -30,7 +29,8 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanE
 
 import bkm_llm_sdk
 from bkm_llm_sdk import sdk as sdk_mod
-from bkm_llm_sdk._exporters import _append_http_signal_path, _resolve_headers
+from bkm_llm_sdk._exporters import LoggerProvider, _append_http_signal_path, _resolve_headers
+from bkm_llm_sdk._exporters import otel_logs as _logs
 from bkm_llm_sdk.normalizer import BkGenAiSpanExporter, normalize_attributes
 
 

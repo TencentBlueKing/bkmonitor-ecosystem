@@ -7,6 +7,7 @@ on:
     paths:
       - "sdks/python/bkm-llm-sdk/**"
       - ".pre-commit-config.yaml"
+      - "tools/scripts/pre-commit/insert_license_header.py"
       - ".github/workflows/bkm-llm-sdk-python-code-quality.yml"
   pull_request:
     branches:
@@ -14,6 +15,7 @@ on:
     paths:
       - "sdks/python/bkm-llm-sdk/**"
       - ".pre-commit-config.yaml"
+      - "tools/scripts/pre-commit/insert_license_header.py"
       - ".github/workflows/bkm-llm-sdk-python-code-quality.yml"
   workflow_dispatch: {}
 
@@ -30,7 +32,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           fetch-depth: 0
 
@@ -40,6 +42,7 @@ jobs:
           python-version: "3.12"
           enable-cache: true
           cache-dependency-glob: "sdks/python/bkm-llm-sdk/pyproject.toml"
+          cache-suffix: "code-quality"
 
       - name: Install SDK dev dependencies
         working-directory: sdks/python/bkm-llm-sdk
@@ -55,8 +58,12 @@ jobs:
           FILES=()
 
           if [[ "${{ github.event_name }}" == "pull_request" ]]; then
-            BASE_SHA="${{ github.event.pull_request.base.sha }}"
-            mapfile -t FILES < <(git -c core.quotePath=false diff --name-only --diff-filter=ACMR "${BASE_SHA}...HEAD" -- "${SDK_DIR}")
+            if git rev-parse --verify HEAD^2 >/dev/null 2>&1; then
+              mapfile -t FILES < <(git -c core.quotePath=false diff --name-only --diff-filter=ACMR "HEAD^1...HEAD" -- "${SDK_DIR}")
+            else
+              BASE_SHA="${{ github.event.pull_request.base.sha }}"
+              mapfile -t FILES < <(git -c core.quotePath=false diff --name-only --diff-filter=ACMR "${BASE_SHA}...HEAD" -- "${SDK_DIR}")
+            fi
           elif [[ "${{ github.event_name }}" == "push" ]]; then
             FROM_SHA="${{ github.event.before }}"
             TO_SHA="${{ github.sha }}"
@@ -79,11 +86,11 @@ jobs:
 
       - name: Run Ruff lint
         working-directory: sdks/python/bkm-llm-sdk
-        run: uv run ruff check src tests
+        run: uv run ruff check src tests examples
 
       - name: Run Ruff format check
         working-directory: sdks/python/bkm-llm-sdk
-        run: uv run ruff format --check src tests
+        run: uv run ruff format --check src tests examples
 
       - name: Run Mypy type check
         working-directory: sdks/python/bkm-llm-sdk

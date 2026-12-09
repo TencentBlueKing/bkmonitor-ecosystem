@@ -10,17 +10,37 @@
 
 from __future__ import annotations
 
+import importlib
 from collections.abc import Mapping
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
-from opentelemetry.exporter.otlp.proto.http._log_exporter import OTLPLogExporter
 from opentelemetry.exporter.otlp.proto.http.metric_exporter import OTLPMetricExporter
 from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
-from opentelemetry.sdk._logs.export import LogExporter
 from opentelemetry.sdk.metrics.export import MetricExporter
 from opentelemetry.sdk.trace.export import SpanExporter
 from opentelemetry.util.re import parse_env_headers
+
+
+def _load_otel_logs() -> tuple[Any, Any, Any, Any]:
+    """Load OTel logs APIs, preferring stable >=1.46 modules and falling back to legacy _logs."""
+    try:
+        return (
+            importlib.import_module("opentelemetry.logs"),
+            importlib.import_module("opentelemetry.exporter.otlp.proto.http.log_exporter").OTLPLogExporter,
+            importlib.import_module("opentelemetry.sdk.logs").LoggerProvider,
+            importlib.import_module("opentelemetry.sdk.logs.export").BatchLogRecordProcessor,
+        )
+    except ImportError:
+        return (
+            importlib.import_module("opentelemetry._logs"),
+            importlib.import_module("opentelemetry.exporter.otlp.proto.http._log_exporter").OTLPLogExporter,
+            importlib.import_module("opentelemetry.sdk._logs").LoggerProvider,
+            importlib.import_module("opentelemetry.sdk._logs.export").BatchLogRecordProcessor,
+        )
+
+
+otel_logs, OTLPLogExporter, LoggerProvider, BatchLogRecordProcessor = _load_otel_logs()
 
 _KNOWN_HTTP_SIGNAL_SUFFIXES = ("/v1/traces", "/v1/metrics", "/v1/logs")
 
@@ -97,5 +117,5 @@ def _build_otlp_metric_exporter(
 
 def _build_otlp_log_exporter(
     endpoint: str | None, api_key: str | None, headers: Mapping[str, str] | str | None = None
-) -> LogExporter:
+) -> Any:
     return _build_otlp_signal_exporter(OTLPLogExporter, "/v1/logs", endpoint, api_key, headers)
