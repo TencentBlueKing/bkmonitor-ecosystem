@@ -1,0 +1,69 @@
+name: bkm-llm-sdk (Python) - Publish to PyPI
+
+on:
+  push:
+    tags:
+      - "sdks/python/bkm-llm-sdk/v[0-9]+.[0-9]+.[0-9]+"
+      - "sdks/python/bkm-llm-sdk/v[0-9]+.[0-9]+.[0-9]+a[0-9]+"
+      - "sdks/python/bkm-llm-sdk/v[0-9]+.[0-9]+.[0-9]+b[0-9]+"
+      - "sdks/python/bkm-llm-sdk/v[0-9]+.[0-9]+.[0-9]+rc[0-9]+"
+
+permissions: {}
+
+jobs:
+  build-and-publish:
+    name: Build and publish to PyPI
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: sdks/python/bkm-llm-sdk
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Install uv and Python 3.12
+        uses: astral-sh/setup-uv@v7
+        with:
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: "sdks/python/bkm-llm-sdk/pyproject.toml"
+          cache-suffix: "release"
+
+      - name: Verify tag matches package version
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_REF_NAME}" != sdks/python/bkm-llm-sdk/v* ]]; then
+            echo "::error::Unexpected tag format: ${GITHUB_REF_NAME}"
+            exit 1
+          fi
+          TAG_VERSION="${GITHUB_REF_NAME#sdks/python/bkm-llm-sdk/v}"
+          PYPROJECT_VERSION="$(uv run --no-project python -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')"
+          INIT_VERSION="$(uv run --no-project python -c 'import ast, pathlib; tree = ast.parse(pathlib.Path("src/bkm_llm_sdk/__init__.py").read_text(encoding="utf-8")); vals = [ast.literal_eval(n.value) for n in tree.body if isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "__version__" for t in n.targets)]; assert len(vals) == 1, vals; print(vals[0])')"
+          echo "Tag version:    ${TAG_VERSION}"
+          echo "pyproject.toml: ${PYPROJECT_VERSION}"
+          echo "__init__.py:    ${INIT_VERSION}"
+          if [[ "${TAG_VERSION}" != "${PYPROJECT_VERSION}" || "${TAG_VERSION}" != "${INIT_VERSION}" ]]; then
+            echo "::error::Version mismatch: tag=${TAG_VERSION}, pyproject.toml=${PYPROJECT_VERSION}, __init__.py=${INIT_VERSION}"
+            exit 1
+          fi
+
+      - name: Build distribution packages
+        run: uv build --clear
+
+      - name: Check distribution metadata
+        run: uvx twine check --strict dist/*
+
+      - name: Publish to PyPI
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "${UV_PUBLISH_TOKEN:-}" ]]; then
+            echo "::error::PYPI_TOKEN secret is not configured."
+            exit 1
+          fi
+          uv publish
+        env:
+          UV_PUBLISH_TOKEN: ${{ secrets.PYPI_TOKEN }}
