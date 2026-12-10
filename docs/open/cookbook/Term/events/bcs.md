@@ -13,7 +13,7 @@
 | `target` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `string` | 事件来源标识 | `"kubelet"` |
 | `event.content` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `string` | 事件内容 | `"MountVolume.SetUp failed for volume "reloader-config" : failed to sync configmap cache: timed out waiting for the condition"` |
 | `event.count` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `int` | 事件数 | `1` |
-| `dimensions.type` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `string` | 事件等级 | `"Warning"` |
+| `dimensions.type` *[2]* | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `string` | 事件等级 | `"Warning"` |
 | `dimensions.bcs_cluster_id` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `string` | 集群 ID | `"BCS-K8S-00000"` |
 | `dimensions.host` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `string` | 主机 IP | `"node-127-0-0-1"` |
 | `dimensions.namespace` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `string` | 命名空间 | `"default"` |
@@ -23,6 +23,13 @@
 | `dimensions.uid` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `string` | 资源标识 | `"e541de1c-45eb-4e8a-85ce-a2761fa6f4f1"` |
 
 **[1] `event_name`**：事件名与资源类型（`dimensions.kind`）相关，各类资源的取值见下文。
+
+**[2] `dimensions.type`**
+
+| 值 | 描述 |
+| --- | --- |
+| `Normal` | 正常事件 |
+| `Warning` | 告警事件 |
 
 按 `dimensions.bcs_cluster_id` + `dimensions.kind` + `dimensions.name` 定位出问题的资源对象。存在 `bcs_cluster_id` 时，`host` 形如 `node-127-0-0-1`，可点击容器监控查看节点详情。
 
