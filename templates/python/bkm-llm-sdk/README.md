@@ -60,11 +60,7 @@ pip install "bkm-llm-sdk[langchain]"
 
 在入口模块最顶部、导入任何框架包之前调用 `bkm_llm_sdk.init()`，以确保自动插桩正常挂载：
 
-| 参数 | 必填 | 说明 |
-| --- | --- | --- |
-| `service_name` | 否 | 服务名称，依次回退 `OTEL_SERVICE_NAME` 与默认值 `bkmonitor-llm-agent` |
-| `endpoint` | 否 | 蓝鲸 APM HTTP OTLP 上报地址（来自 2.1 节接入指引），未通过 `OTEL_EXPORTER_OTLP_ENDPOINT` 注入时必填 |
-| `api_key` | 否 | 蓝鲸 APM 应用 Token，SDK 会自动作为 `x-bk-token` Header 发送，未通过 `OTEL_EXPORTER_OTLP_HEADERS` 注入时必填 |
+{{LLM_SDK_INIT_PARAMETERS}}
 
 ```python
 import bkm_llm_sdk
@@ -79,7 +75,7 @@ bkm_llm_sdk.init(
 from langchain_openai import ChatOpenAI
 ```
 
-如果已通过标准环境变量 `OTEL_SERVICE_NAME`、`OTEL_EXPORTER_OTLP_ENDPOINT` 和 `OTEL_EXPORTER_OTLP_HEADERS` 注入配置，代码中直接调用 `bkm_llm_sdk.init()` 即可。更多可选参数见 <a href="{{ECOSYSTEM_REPOSITORY_URL}}/blob/master/sdks/python/bkm-llm-sdk/docs/configuration.md" target="_blank">扩展配置</a>。
+如果已通过标准环境变量 `OTEL_SERVICE_NAME`、`OTEL_EXPORTER_OTLP_ENDPOINT` 和 `OTEL_EXPORTER_OTLP_HEADERS` 注入配置，代码中直接调用 `bkm_llm_sdk.init()` 即可。更多可选参数见 <a href="{{ECOSYSTEM_CODE_ROOT_URL}}/sdks/python/bkm-llm-sdk/docs/configuration.md" target="_blank">扩展配置</a>。
 
 ### 2.4 传入会话与用户
 
@@ -96,7 +92,7 @@ with bkm_llm_sdk.trace_context(
     result = agent_app.invoke({"messages": [("user", "查一下深圳天气")]})
 ```
 
-异步、流式及各框架透传注意事项见 <a href="{{ECOSYSTEM_REPOSITORY_URL}}/blob/master/sdks/python/bkm-llm-sdk/docs/configuration.md#0x02-会话与用户透传" target="_blank">会话与用户透传</a>。
+异步、流式及各框架透传注意事项见 <a href="{{ECOSYSTEM_CODE_ROOT_URL}}/sdks/python/bkm-llm-sdk/docs/configuration.md#0x02-会话与用户透传" target="_blank">会话与用户透传</a>。
 
 ## 3. 使用场景
 
@@ -191,7 +187,7 @@ def handle_request(raw: str) -> str:
     return raw.upper()
 ```
 
-`@embedding`、`@chain`、`@task` 用法及完整参数见 <a href="{{ECOSYSTEM_REPOSITORY_URL}}/blob/master/sdks/python/bkm-llm-sdk/docs/configuration.md#0x03-装饰器参数说明" target="_blank">装饰器参数说明</a>。
+`@embedding`、`@chain`、`@task` 用法及完整参数见 <a href="{{ECOSYSTEM_CODE_ROOT_URL}}/sdks/python/bkm-llm-sdk/docs/configuration.md#0x03-装饰器参数说明" target="_blank">装饰器参数说明</a>。
 
 ### 3.3 脱敏与共存配置
 
@@ -222,37 +218,17 @@ uv run --directory langchain --env-file ../.env.local main.py
 
 #### 4.1.2 运行参数说明
 
-| 环境变量 | 必填 | 推荐值 / 说明 |
-| --- | --- | --- |
-| `OTEL_EXPORTER_OTLP_ENDPOINT` | 是 | `"{{access_config.otlp.http_endpoint}}"`，蓝鲸 APM HTTP OTLP 上报地址 |
-| `OTEL_EXPORTER_OTLP_HEADERS` | 是 | `"x-bk-token={{access_config.token}}"`，蓝鲸 APM 应用 Token 认证头 |
-| `OTEL_SERVICE_NAME` | 否 | 蓝鲸 APM 服务名（各示例默认为 `bkmonitor-llm-sdk-<框架>`） |
-| `OPENAI_API_KEY` | 是 | 大模型服务 API Key |
-| `OPENAI_BASE_URL` | 否 | 自定义 OpenAI 兼容网关地址 |
-| `LLM_MODEL` | 否 | 模型名称（如 `gpt-4o-mini`） |
-| `EXERCISE_PROMPT_CACHE` | 否 | 设为 `1` 可构造长前缀验证 Prompt Cache 命中率，适用于框架示例（`decorators` 除外） |
+{{LLM_SDK_RUN_PARAMETERS}}
 
-各示例的预期轮数与核对要点见 <a href="{{ECOSYSTEM_REPOSITORY_URL}}/blob/master/sdks/python/bkm-llm-sdk/examples/README.md" target="_blank">examples/README.md</a>。
+各示例的预期轮数与核对要点见 <a href="{{ECOSYSTEM_CODE_ROOT_URL}}/sdks/python/bkm-llm-sdk/examples/README.md" target="_blank">examples/README.md</a>。
 
 ### 4.2 查看数据
 
-#### 4.2.1 Traces 检索
-
-{{VIEW_TRACES_DATA}}
-
-上报成功后，可在蓝鲸监控 APM 应用的 **LLM 观测** 与 **调用链（Traces）** 页面中，按服务名查看完整的 Agent 执行线、模型调用、工具执行、输入输出摘要以及 Token 和缓存命中统计。
-
-#### 4.2.2 指标检索
-
-{{VIEW_CUSTOM_METRICS_DATA}}
-
-#### 4.2.3 日志检索
-
-{{VIEW_LOG_DATA}}
+{{VIEW_LLM_DATA}}
 
 ## 5. 了解更多
 
-* <a href="{{ECOSYSTEM_REPOSITORY_URL}}/blob/master/sdks/python/bkm-llm-sdk/docs/configuration.md" target="_blank">bkm-llm-sdk 扩展配置</a>：`init()` 分组参数、异步与流式会话透传、全部装饰器说明及运行注意事项。
-* <a href="{{ECOSYSTEM_REPOSITORY_URL}}/blob/master/docs/open/common/ai/agent-llm.md" target="_blank">Agent 与 LLM 通用接入及核心字段</a>：蓝鲸 APM OpenTelemetry GenAI 协议字段参考。
+* <a href="{{ECOSYSTEM_CODE_ROOT_URL}}/sdks/python/bkm-llm-sdk/docs/configuration.md" target="_blank">bkm-llm-sdk 扩展配置</a>：`init()` 分组参数、异步与流式会话透传、全部装饰器说明及运行注意事项。
+* <a href="{{REFER_AGENT_LLM_URL}}" target="_blank">Agent 与 LLM 通用接入及核心字段</a>：蓝鲸 APM OpenTelemetry GenAI 协议字段参考。
 
 {{LEARN_MORE}}

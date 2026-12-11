@@ -76,11 +76,11 @@ pip install "bkm-llm-sdk[langchain]"
 
 在入口模块最顶部、导入任何框架包之前调用 `bkm_llm_sdk.init()`，以确保自动插桩正常挂载：
 
-| 参数 | 必填 | 说明 |
-| --- | --- | --- |
-| `service_name` | 否 | 服务名称，依次回退 `OTEL_SERVICE_NAME` 与默认值 `bkmonitor-llm-agent` |
-| `endpoint` | 否 | 蓝鲸 APM HTTP OTLP 上报地址（来自 2.1 节接入指引），未通过 `OTEL_EXPORTER_OTLP_ENDPOINT` 注入时必填 |
-| `api_key` | 否 | 蓝鲸 APM 应用 Token，SDK 会自动作为 `x-bk-token` Header 发送，未通过 `OTEL_EXPORTER_OTLP_HEADERS` 注入时必填 |
+| 参数 | 必填 | 推荐值 | 说明 |
+| --- | --- | --- | --- |
+| `service_name` | 否 | `"helloworld"` | 服务名称，依次回退 `OTEL_SERVICE_NAME` 与默认值 `bkmonitor-llm-agent`。 |
+| `endpoint` | 否 | `"http://127.0.0.1:4318"` | 蓝鲸 APM HTTP OTLP 上报地址（来自 2.1 节接入指引），未通过 `OTEL_EXPORTER_OTLP_ENDPOINT` 注入时必填。 |
+| `api_key` | 否 | `""` | 蓝鲸 APM 应用 Token，SDK 会自动作为 `x-bk-token` Header 发送，未通过 `OTEL_EXPORTER_OTLP_HEADERS` 注入时必填。 |
 
 ```python
 import bkm_llm_sdk
@@ -95,7 +95,7 @@ bkm_llm_sdk.init(
 from langchain_openai import ChatOpenAI
 ```
 
-如果已通过标准环境变量 `OTEL_SERVICE_NAME`、`OTEL_EXPORTER_OTLP_ENDPOINT` 和 `OTEL_EXPORTER_OTLP_HEADERS` 注入配置，代码中直接调用 `bkm_llm_sdk.init()` 即可。更多可选参数见 <a href="https://github.com/TencentBlueKing/bkmonitor-ecosystem/blob/master/sdks/python/bkm-llm-sdk/docs/configuration.md" target="_blank">扩展配置</a>。
+如果已通过标准环境变量 `OTEL_SERVICE_NAME`、`OTEL_EXPORTER_OTLP_ENDPOINT` 和 `OTEL_EXPORTER_OTLP_HEADERS` 注入配置，代码中直接调用 `bkm_llm_sdk.init()` 即可。更多可选参数见 <a href="https://github.com/TencentBlueKing/bkmonitor-ecosystem/tree/master/sdks/python/bkm-llm-sdk/docs/configuration.md" target="_blank">扩展配置</a>。
 
 ### 2.4 传入会话与用户
 
@@ -112,7 +112,7 @@ with bkm_llm_sdk.trace_context(
     result = agent_app.invoke({"messages": [("user", "查一下深圳天气")]})
 ```
 
-异步、流式及各框架透传注意事项见 <a href="https://github.com/TencentBlueKing/bkmonitor-ecosystem/blob/master/sdks/python/bkm-llm-sdk/docs/configuration.md#0x02-会话与用户透传" target="_blank">会话与用户透传</a>。
+异步、流式及各框架透传注意事项见 <a href="https://github.com/TencentBlueKing/bkmonitor-ecosystem/tree/master/sdks/python/bkm-llm-sdk/docs/configuration.md#0x02-会话与用户透传" target="_blank">会话与用户透传</a>。
 
 ## 3. 使用场景
 
@@ -207,7 +207,7 @@ def handle_request(raw: str) -> str:
     return raw.upper()
 ```
 
-`@embedding`、`@chain`、`@task` 用法及完整参数见 <a href="https://github.com/TencentBlueKing/bkmonitor-ecosystem/blob/master/sdks/python/bkm-llm-sdk/docs/configuration.md#0x03-装饰器参数说明" target="_blank">装饰器参数说明</a>。
+`@embedding`、`@chain`、`@task` 用法及完整参数见 <a href="https://github.com/TencentBlueKing/bkmonitor-ecosystem/tree/master/sdks/python/bkm-llm-sdk/docs/configuration.md#0x03-装饰器参数说明" target="_blank">装饰器参数说明</a>。
 
 ### 3.3 脱敏与共存配置
 
@@ -238,40 +238,41 @@ uv run --directory langchain --env-file ../.env.local main.py
 
 #### 4.1.2 运行参数说明
 
-| 环境变量 | 必填 | 推荐值 / 说明 |
-| --- | --- | --- |
-| `OTEL_EXPORTER_OTLP_ENDPOINT` | 是 | `"http://127.0.0.1:4318"`，蓝鲸 APM HTTP OTLP 上报地址 |
-| `OTEL_EXPORTER_OTLP_HEADERS` | 是 | `"x-bk-token=xxx"`，蓝鲸 APM 应用 Token 认证头 |
-| `OTEL_SERVICE_NAME` | 否 | 蓝鲸 APM 服务名（各示例默认为 `bkmonitor-llm-sdk-<框架>`） |
-| `OPENAI_API_KEY` | 是 | 大模型服务 API Key |
-| `OPENAI_BASE_URL` | 否 | 自定义 OpenAI 兼容网关地址 |
-| `LLM_MODEL` | 否 | 模型名称（如 `gpt-4o-mini`） |
-| `EXERCISE_PROMPT_CACHE` | 否 | 设为 `1` 可构造长前缀验证 Prompt Cache 命中率，适用于框架示例（`decorators` 除外） |
+示例通过 OpenTelemetry 官方标准环境变量注入上报配置，不依赖 SDK 自定义环境变量：
 
-各示例的预期轮数与核对要点见 <a href="https://github.com/TencentBlueKing/bkmonitor-ecosystem/blob/master/sdks/python/bkm-llm-sdk/examples/README.md" target="_blank">examples/README.md</a>。
+| 环境变量 | 必填 | 推荐值 | 说明 |
+| --- | --- | --- | --- |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | 是 | `"http://127.0.0.1:4318"` | 蓝鲸 APM HTTP OTLP 上报地址（OTel 标准变量）。 |
+| `OTEL_EXPORTER_OTLP_HEADERS` | 是 | `"x-bk-token=xxx"` | 蓝鲸 APM 应用 Token 认证头（OTel 标准变量）。 |
+| `OTEL_SERVICE_NAME` | 否 | `"bkmonitor-llm-sdk-langchain"` | 蓝鲸 APM 服务名，各示例默认为 `bkmonitor-llm-sdk-<框架>`（OTel 标准变量）。 |
+| `OPENAI_API_KEY` | 是 | `""` | 大模型服务 API Key。 |
+| `OPENAI_BASE_URL` | 否 | `"https://api.openai.com/v1"` | 自定义 OpenAI 兼容网关地址。 |
+
+各示例的预期轮数与核对要点见 <a href="https://github.com/TencentBlueKing/bkmonitor-ecosystem/tree/master/sdks/python/bkm-llm-sdk/examples/README.md" target="_blank">examples/README.md</a>。
 
 ### 4.2 查看数据
 
-#### 4.2.1 Traces 检索
+#### 4.2.1 LLM 观测与调用链
 
-Tracing 检索功能主要用于对分布式系统中的请求链路进行跟踪和分析，请参考<a href="https://bk.tencent.com/docs/markdown/ZH/Monitor/3.9/UserGuide/ProductFeatures/data-visualization/explore_traces.md" target="_blank">「应用性能监控 APM/调用链追踪」</a> 进一步了解相关功能。
-![](https://github.com/TencentBlueKing/bkmonitor-ecosystem/blob/master/docs/open/common/images/traces.png)
+上报成功后，进入蓝鲸监控 APM 对应应用的 **LLM 观测** 页面，按服务名筛选即可查看以下信息：
 
-上报成功后，可在蓝鲸监控 APM 应用的 **LLM 观测** 与 **调用链（Traces）** 页面中，按服务名查看完整的 Agent 执行线、模型调用、工具执行、输入输出摘要以及 Token 和缓存命中统计。
+- **Agent 执行线**：完整展示 `invoke_agent`、`chat`（模型调用）与 `execute_tool`（工具执行）的父子链路与耗时分布。
+- **输入输出与工具详情**：在节点详情中查看标准 `parts` 结构的对话输入输出摘要、工具入参及返回结果。
+- **Token 与缓存统计**：查看单次及会话维度的输入 Token、输出 Token、缓存读取/写入 Token 与推理 Token 用量，并支持按会话 ID 聚合多轮对话。
 
-#### 4.2.2 指标检索
+#### 4.2.2 LLM 核心指标
 
-自定义指标功能旨在帮助用户针对特定应用及其服务进行深度性能指标监控，请参考<a href="#" target="_blank">「应用性能监控 APM/自定义指标」</a> 进一步了解相关功能。
-![](https://github.com/TencentBlueKing/bkmonitor-ecosystem/blob/master/docs/open/common/images/custom-metrics.png)
+`bkm-llm-sdk` 会同步上报以下 OpenTelemetry GenAI 标准指标，可在 APM **指标检索** 中按服务名与模型维度查询：
 
-#### 4.2.3 日志检索
-
-日志功能主要用于查看和分析对应服务（应用程序）运行过程中产生的各类日志信息，请参考<a href="#" target="_blank">「应用性能监控 APM/日志分析」</a> 进一步了解相关功能。
-![](https://github.com/TencentBlueKing/bkmonitor-ecosystem/blob/master/docs/open/common/images/logs.png)
+| 指标 | 说明 |
+| --- | --- |
+| `gen_ai.client.operation.duration` | 模型调用或向量化操作耗时（单位：秒） |
+| `gen_ai.client.token.usage` | 输入与输出 Token 用量分布（按 `gen_ai.token.type` 区分） |
+| `gen_ai.server.time_to_first_token` | 流式响应首包耗时 TTFT（单位：秒） |
 
 ## 5. 了解更多
 
-* <a href="https://github.com/TencentBlueKing/bkmonitor-ecosystem/blob/master/sdks/python/bkm-llm-sdk/docs/configuration.md" target="_blank">bkm-llm-sdk 扩展配置</a>：`init()` 分组参数、异步与流式会话透传、全部装饰器说明及运行注意事项。
+* <a href="https://github.com/TencentBlueKing/bkmonitor-ecosystem/tree/master/sdks/python/bkm-llm-sdk/docs/configuration.md" target="_blank">bkm-llm-sdk 扩展配置</a>：`init()` 分组参数、异步与流式会话透传、全部装饰器说明及运行注意事项。
 * <a href="https://github.com/TencentBlueKing/bkmonitor-ecosystem/blob/master/docs/open/common/ai/agent-llm.md" target="_blank">Agent 与 LLM 通用接入及核心字段</a>：蓝鲸 APM OpenTelemetry GenAI 协议字段参考。
 
 * <a href="https://github.com/TencentBlueKing/bkmonitor-ecosystem" target="_blank">各语言、框架接入代码样例</a>
