@@ -53,22 +53,20 @@ class AutoLangChainAgent:
             HumanMessage(content=prompt),
         ]
         # 通过 trace_context 透传会话 ID、用户 ID 与自定义业务维度，并用父 Span 串联单次对话内的模型与工具调用
-        with (
-            bkm_llm_sdk.trace_context(
-                session_id=session_id,
-                user_id=user_id,
-                attributes={"demo.instrumentation_mode": "auto"},
-            ),
-            _TRACER.start_as_current_span("chat_turn"),
+        with bkm_llm_sdk.trace_context(
+            session_id=session_id,
+            user_id=user_id,
+            attributes={"demo.instrumentation_mode": "auto"},
         ):
-            reply = self.llm.invoke(messages)
-            messages.append(reply)
-
-            tool_calls = getattr(reply, "tool_calls", None) or []
-            if tool_calls:
-                for tc in tool_calls:
-                    # 直接传入 ToolCall 字典，LangChain 会返回 ToolMessage 并透传 tool_call_id 到自动埋点 Span
-                    messages.append(get_weather.invoke(tc))
+            with _TRACER.start_as_current_span("chat_turn"):
                 reply = self.llm.invoke(messages)
+                messages.append(reply)
 
-            return str(getattr(reply, "content", "") or "").strip()
+                tool_calls = getattr(reply, "tool_calls", None) or []
+                if tool_calls:
+                    for tc in tool_calls:
+                        # 直接传入 ToolCall 字典，LangChain 会返回 ToolMessage 并透传 tool_call_id 到自动埋点 Span
+                        messages.append(get_weather.invoke(tc))
+                    reply = self.llm.invoke(messages)
+
+                return str(getattr(reply, "content", "") or "").strip()

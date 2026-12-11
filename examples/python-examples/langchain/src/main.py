@@ -83,11 +83,9 @@ def create_app(cfg: Config, agent_runner: Any) -> Flask:
     """Create the Flask HTTP app exposing /health and /chat."""
     app = Flask(cfg.service_name)
 
-    @app.get("/health")
     def health() -> Any:
         return jsonify({"status": "ok", "mode": cfg.instrumentation_mode.value})
 
-    @app.post("/chat")
     def chat() -> Any:
         payload = request.get_json(silent=True) or {}
         prompt = str(payload.get("prompt") or SAMPLE_PROMPTS[0]).strip()
@@ -103,6 +101,8 @@ def create_app(cfg: Config, agent_runner: Any) -> Flask:
             }
         )
 
+    app.add_url_rule("/health", view_func=health, methods=["GET"])
+    app.add_url_rule("/chat", view_func=chat, methods=["POST"])
     return app
 
 

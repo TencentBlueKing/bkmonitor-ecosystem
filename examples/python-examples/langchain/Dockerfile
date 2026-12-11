@@ -27,8 +27,8 @@ WORKDIR /app
 COPY --from=builder /.venv /.venv
 COPY src .
 
-# ❗❗【非常重要】请传入蓝鲸 APM 应用 Token，SDK 会自动写入 x-bk-token 请求头
-ENV TOKEN="fixme"
+# ❗❗【非常重要】运行时请通过 -e TOKEN=<your-apm-token> 传入蓝鲸 APM 应用 Token，SDK 会自动写入 x-bk-token 请求头
+ENV TOKEN=""
 # ❗❗【非常重要】数据上报地址，请根据页面指引提供的 HTTP OTLP 接入地址进行填写
 ENV OTLP_ENDPOINT="http://host.docker.internal:4318"
 # 接入模式开关：auto（自动接入）或 decorator（装饰器接入）
