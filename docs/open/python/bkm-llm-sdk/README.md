@@ -78,9 +78,9 @@ pip install "bkm-llm-sdk[langchain]"
 
 | 参数 | 必填 | 说明 |
 | --- | --- | --- |
-| `service_name` | 否 | 服务名称，未填时读取 `OTEL_SERVICE_NAME` |
-| `endpoint` | 是 | 蓝鲸 APM HTTP OTLP 上报地址（来自 2.1 节接入指引） |
-| `api_key` | 是 | 蓝鲸 APM 应用 Token，SDK 会自动作为 `x-bk-token` Header 发送 |
+| `service_name` | 否 | 服务名称，依次回退 `OTEL_SERVICE_NAME` 与默认值 `bkmonitor-llm-agent` |
+| `endpoint` | 否 | 蓝鲸 APM HTTP OTLP 上报地址（来自 2.1 节接入指引），未通过 `OTEL_EXPORTER_OTLP_ENDPOINT` 注入时必填 |
+| `api_key` | 否 | 蓝鲸 APM 应用 Token，SDK 会自动作为 `x-bk-token` Header 发送，未通过 `OTEL_EXPORTER_OTLP_HEADERS` 注入时必填 |
 
 ```python
 import bkm_llm_sdk
@@ -120,7 +120,7 @@ with bkm_llm_sdk.trace_context(
 
 安装对应 extras 并在导入框架前初始化后，SDK 会自动发现已安装的插桩插件，采集 Agent 调用、模型请求与响应、Token 用量（含缓存读写与推理 Token）以及工具执行链路。
 
-- LangChain 与 LangGraph 会自动捕获链、图节点、模型调用和工具执行；多轮对话通过 `trace_context()` 聚合。
+- LangChain 与 LangGraph 会自动捕获链、图节点、模型调用和工具执行。多轮对话通过 `trace_context()` 聚合。
 - Google ADK 优先复用 ADK 原生 OpenTelemetry 埋点，由 SDK 统一对齐内容采集策略和 Token 口径。
 - 其余支持框架（见 2.2 节）无需改动业务调用代码即可自动采集。
 
@@ -128,7 +128,7 @@ with bkm_llm_sdk.trace_context(
 
 未覆盖的框架、自研编排逻辑或原生 HTTP 调用，可在初始化后直接使用装饰器埋点。
 
-#### 3.2.1 `@agent` — Agent 入口
+#### 3.2.1 `@agent`：Agent 入口
 
 用于 Agent 入口函数，记录会话输入输出并自动向下传递 `session_id` 与 `user_id`：
 
@@ -141,11 +141,11 @@ def run_agent(query: str) -> str:
     return call_model([{"role": "user", "content": query}])
 ```
 
-#### 3.2.2 `@llm` — 大模型调用
+#### 3.2.2 `@llm`：大模型调用
 
-支持 OpenAI 兼容响应对象、字典和流式生成器（如 OpenAI、DeepSeek、通义千问、vLLM 等接口）；非标准 HTTP 响应可通过 `annotate()` 补充字段。
+支持 OpenAI 兼容响应对象、字典和流式生成器（如 OpenAI、DeepSeek、通义千问、vLLM 等接口）。非标准 HTTP 响应可通过 `annotate()` 补充字段。
 
-非流式调用会自动提取消息、工具调用、响应模型和 `usage` 中的输入、输出及缓存命中 Token；流式调用（`yield` 生成器）还会自动计算首包耗时（TTFT，从请求发出到首个有效输出帧到达）并在末帧提取 `usage`。
+非流式调用自动提取消息、工具调用、响应模型和 `usage` 中的输入、输出及缓存命中 Token。流式调用（`yield` 生成器）除在末帧提取 `usage` 外，还会自动计算首包耗时（TTFT，从请求发出到首个有效输出帧到达）。
 
 ```python
 import requests
@@ -176,7 +176,7 @@ def stream_model(client, messages: list[dict]):
         yield chunk
 ```
 
-#### 3.2.3 `@tool` — 工具调用
+#### 3.2.3 `@tool`：工具调用
 
 用于供模型调用的工具函数，自动记录工具入参、返回值及 `tool_call_id` 关联：
 
@@ -189,7 +189,7 @@ def get_weather(city: str, tool_call_id: str | None = None) -> dict:
     return {"city": city, "temp": "26°C"}
 ```
 
-#### 3.2.4 `annotate()` — 自定义补充或覆盖
+#### 3.2.4 `annotate()`：自定义补充或覆盖
 
 当入参或出参为非标准格式，或需要补充自定义标签与会话、用户标识时，在函数内调用 `annotate()`：
 
@@ -213,8 +213,8 @@ def handle_request(raw: str) -> str:
 
 | 场景 | 配置方式 | 行为说明 |
 | --- | --- | --- |
-| 隐私脱敏（不采集正文） | `bkm_llm_sdk.init(..., capture_content=False)` | 仅上报链路拓扑、耗时、模型名与 Token 用量，不采集消息正文及工具入参出参 |
-| 禁用指定框架插件 | `OTEL_PYTHON_DISABLED_INSTRUMENTATIONS=<name>` 或 `disabled_instrumentors=[...]` | 跳过对应框架的自动插桩 |
+| 隐私脱敏（不采集正文） | `bkm_llm_sdk.init(..., traces={"exporter": {"capture_content": False}})` | 仅上报链路拓扑、耗时、模型名与 Token 用量，不采集消息正文及工具入参出参 |
+| 禁用指定框架插件 | `OTEL_PYTHON_DISABLED_INSTRUMENTATIONS=<name>`（支持逗号分隔） | 跳过对应框架的自动插桩 |
 | 宿主已初始化 OTel | 保持业务既有 `TracerProvider`，直接调用 `bkm_llm_sdk.init()` | SDK 自动挂载处理器，不覆盖或关闭宿主 Provider |
 
 ## 4. 快速体验
@@ -246,7 +246,7 @@ uv run --directory langchain --env-file ../.env.local main.py
 | `OPENAI_API_KEY` | 是 | 大模型服务 API Key |
 | `OPENAI_BASE_URL` | 否 | 自定义 OpenAI 兼容网关地址 |
 | `LLM_MODEL` | 否 | 模型名称（如 `gpt-4o-mini`） |
-| `EXERCISE_PROMPT_CACHE` | 否 | 设为 `1` 可构造长前缀用于验证 Prompt Cache 缓存命中率 |
+| `EXERCISE_PROMPT_CACHE` | 否 | 设为 `1` 可构造长前缀验证 Prompt Cache 命中率，适用于框架示例（`decorators` 除外） |
 
 各示例的预期轮数与核对要点见 <a href="https://github.com/TencentBlueKing/bkmonitor-ecosystem/blob/master/sdks/python/bkm-llm-sdk/examples/README.md" target="_blank">examples/README.md</a>。
 
@@ -271,7 +271,7 @@ Tracing 检索功能主要用于对分布式系统中的请求链路进行跟踪
 
 ## 5. 了解更多
 
-- <a href="https://github.com/TencentBlueKing/bkmonitor-ecosystem/blob/master/sdks/python/bkm-llm-sdk/docs/configuration.md" target="_blank">bkm-llm-sdk 扩展配置</a>：`init()` 分组参数、异步与流式会话透传、全部装饰器说明及运行注意事项。
-- <a href="https://github.com/TencentBlueKing/bkmonitor-ecosystem/blob/master/docs/open/common/ai/agent-llm.md" target="_blank">Agent 与 LLM 通用接入及核心字段</a>：蓝鲸 APM OpenTelemetry GenAI 协议字段参考。
+* <a href="https://github.com/TencentBlueKing/bkmonitor-ecosystem/blob/master/sdks/python/bkm-llm-sdk/docs/configuration.md" target="_blank">bkm-llm-sdk 扩展配置</a>：`init()` 分组参数、异步与流式会话透传、全部装饰器说明及运行注意事项。
+* <a href="https://github.com/TencentBlueKing/bkmonitor-ecosystem/blob/master/docs/open/common/ai/agent-llm.md" target="_blank">Agent 与 LLM 通用接入及核心字段</a>：蓝鲸 APM OpenTelemetry GenAI 协议字段参考。
 
 * <a href="https://github.com/TencentBlueKing/bkmonitor-ecosystem" target="_blank">各语言、框架接入代码样例</a>
