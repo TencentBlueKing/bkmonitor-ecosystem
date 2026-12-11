@@ -6,14 +6,16 @@
 
 ## 2. 事件字段
 
+按 `dimensions.bcs_cluster_id` + `dimensions.namespace` + `dimensions.kind` + `dimensions.name` 定位出问题的资源对象（`Node` 等集群级资源的 `dimensions.namespace` 为空）。
+
 | 字段 | 状态 | 类型 | 描述 | 备注 |
 | --- | --- | --- | --- | --- |
 | `event_name` *[1]* | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `string` | 事件名 | `"FailedMount"` |
 | `time` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `int` | 数据上报时间（Unix 毫秒） | `1700000000000` |
 | `target` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `string` | 事件来源标识 | `"kubelet"` |
-| `event.content` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `string` | 事件内容 | `"MountVolume.SetUp failed for volume "reloader-config" : failed to sync configmap cache: timed out waiting for the condition"` |
+| `event.content` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `string` | 事件内容 | `"MountVolume.SetUp failed for volume \"reloader-config\" : failed to sync configmap cache: timed out waiting for the condition"` |
 | `event.count` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `int` | 事件数 | `1` |
-| `dimensions.type` *[2]* | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `enum` | 事件等级 | `"Warning"` |
+| `dimensions.type` *[2]* | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `enum` | 事件等级 | 底层类型为 `string`，例如 `"Warning"`。 |
 | `dimensions.bk_biz_id` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `string` | 业务 ID | `"123"` |
 | `dimensions.bcs_cluster_id` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `string` | 集群 ID | `"BCS-K8S-00000"` |
 | `dimensions.host` *[3]* | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `string` | 节点名称 | `"node-127-0-0-1"` |
@@ -56,5 +58,3 @@
 **[3] `dimensions.host`**：记录上报事件所在的节点名称（格式因集群而异，如 `node-127-0-0-1`）。资源尚未调度到节点，或 `Job`、`Deployment` 等控制器产生的事件中该字段可能为空。
 
 **[4] `dimensions.<kind>`**：部分集群会按小写资源类型附加同名维度（如 `dimensions.pod`、`dimensions.job`、`dimensions.node` 等），其值与 `dimensions.name` 一致。
-
-按 `dimensions.bcs_cluster_id` + `dimensions.namespace` + `dimensions.kind` + `dimensions.name` 定位出问题的资源对象（`Node` 等集群级资源的 `dimensions.namespace` 为空）。
