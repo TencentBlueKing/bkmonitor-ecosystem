@@ -60,7 +60,7 @@ pip install "bkm-llm-sdk[langchain]"
 
 在入口模块最顶部、导入任何框架包之前调用 `bkm_llm_sdk.init()`，以确保自动插桩正常挂载：
 
-{{LLM_SDK_INIT_PARAMETERS}}
+{{BKM_LLM_SDK_INIT_PARAMETERS}}
 
 ```python
 import bkm_llm_sdk
@@ -75,7 +75,7 @@ bkm_llm_sdk.init(
 from langchain_openai import ChatOpenAI
 ```
 
-如果已通过标准环境变量 `OTEL_SERVICE_NAME`、`OTEL_EXPORTER_OTLP_ENDPOINT` 和 `OTEL_EXPORTER_OTLP_HEADERS` 注入配置，代码中直接调用 `bkm_llm_sdk.init()` 即可。更多可选参数见 <a href="{{ECOSYSTEM_CODE_ROOT_URL}}/sdks/python/bkm-llm-sdk/docs/configuration.md" target="_blank">扩展配置</a>。
+更多可选参数见 <a href="{{ECOSYSTEM_CODE_ROOT_URL}}/sdks/python/bkm-llm-sdk/docs/configuration.md" target="_blank">扩展配置</a>。
 
 ### 2.4 传入会话与用户
 
@@ -201,26 +201,14 @@ def handle_request(raw: str) -> str:
 
 ### 4.1 运行样例
 
-#### 4.1.1 运行
-
-在 `sdks/python/bkm-llm-sdk/examples` 目录（如已完成 1.2 节则已在当前目录）复制环境变量模板，填入蓝鲸 APM 地址、应用 Token 与模型 API Key：
-
 ```shell
+cd sdks/python/bkm-llm-sdk/examples
 cp .env.example .env.local
-# 编辑 .env.local 填入真实 OTLP 与模型凭据
-```
-
-使用 `uv` 运行任意框架示例（以下以 `langchain` 为例，可替换为 `langgraph`、`google-adk`、`litellm`、`agentscope`、`crewai`、`qwen-agent` 或 `decorators`）：
-
-```shell
+# 编辑 .env.local 填入上报配置与模型凭据
 uv run --directory langchain --env-file ../.env.local main.py
 ```
 
-#### 4.1.2 运行参数说明
-
-{{LLM_SDK_RUN_PARAMETERS}}
-
-各示例的预期轮数与核对要点见 <a href="{{ECOSYSTEM_CODE_ROOT_URL}}/sdks/python/bkm-llm-sdk/examples/README.md" target="_blank">examples/README.md</a>。
+可将命令中的 `langchain` 替换为 `langgraph`、`google-adk`、`litellm`、`agentscope`、`crewai`、`qwen-agent` 或 `decorators`。各示例参数说明与核对要点见 <a href="{{ECOSYSTEM_CODE_ROOT_URL}}/sdks/python/bkm-llm-sdk/examples/README.md" target="_blank">examples/README.md</a>。
 
 ### 4.2 查看数据
 
@@ -228,7 +216,6 @@ uv run --directory langchain --env-file ../.env.local main.py
 
 ## 5. 了解更多
 
+{{LEARN_MORE}}
 * <a href="{{ECOSYSTEM_CODE_ROOT_URL}}/sdks/python/bkm-llm-sdk/docs/configuration.md" target="_blank">bkm-llm-sdk 扩展配置</a>：`init()` 分组参数、异步与流式会话透传、全部装饰器说明及运行注意事项。
 * <a href="{{REFER_AGENT_LLM_URL}}" target="_blank">Agent 与 LLM 通用接入及核心字段</a>：蓝鲸 APM OpenTelemetry GenAI 协议字段参考。
-
-{{LEARN_MORE}}

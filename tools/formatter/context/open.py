@@ -559,30 +559,15 @@ class LogsHttpLearnMore(metaclass=base.FieldMeta):
 * 了解 <a href="#" target="_blank">容器日志采集器安装</a>。"""
 
 
-class LlmSdkInitParameters(metaclass=base.FieldMeta):
+class BkmLlmSdkInitParameters(metaclass=base.FieldMeta):
     class Meta:
-        name = "LLM_SDK_INIT_PARAMETERS"
+        name = "BKM_LLM_SDK_INIT_PARAMETERS"
         scope = base.ScopeType.OPEN.value
         value = """| 参数 | 必填 | 推荐值 | 说明 |
 | --- | --- | --- | --- |
-| `service_name` | 否 | `"helloworld"` | 服务名称，依次回退 `OTEL_SERVICE_NAME` 与默认值 `bkmonitor-llm-agent`。 |
-| `endpoint` | 否 | `"http://127.0.0.1:4318"` | 蓝鲸 APM HTTP OTLP 上报地址（来自 2.1 节接入指引），未通过 `OTEL_EXPORTER_OTLP_ENDPOINT` 注入时必填。 |
-| `api_key` | 否 | `""` | 蓝鲸 APM 应用 Token，SDK 会自动作为 `x-bk-token` Header 发送，未通过 `OTEL_EXPORTER_OTLP_HEADERS` 注入时必填。 |"""
-
-
-class LlmSdkRunParameters(metaclass=base.FieldMeta):
-    class Meta:
-        name = "LLM_SDK_RUN_PARAMETERS"
-        scope = base.ScopeType.OPEN.value
-        value = """示例通过 OpenTelemetry 官方标准环境变量注入上报配置，不依赖 SDK 自定义环境变量：
-
-| 环境变量 | 必填 | 推荐值 | 说明 |
-| --- | --- | --- | --- |
-| `OTEL_EXPORTER_OTLP_ENDPOINT` | 是 | `"http://127.0.0.1:4318"` | 蓝鲸 APM HTTP OTLP 上报地址（OTel 标准变量）。 |
-| `OTEL_EXPORTER_OTLP_HEADERS` | 是 | `"x-bk-token=xxx"` | 蓝鲸 APM 应用 Token 认证头（OTel 标准变量）。 |
-| `OTEL_SERVICE_NAME` | 否 | `"bkmonitor-llm-sdk-langchain"` | 蓝鲸 APM 服务名，各示例默认为 `bkmonitor-llm-sdk-<框架>`（OTel 标准变量）。 |
-| `OPENAI_API_KEY` | 是 | `""` | 大模型服务 API Key。 |
-| `OPENAI_BASE_URL` | 否 | `"https://api.openai.com/v1"` | 自定义 OpenAI 兼容网关地址。 |"""
+| `service_name` | 否 | `"helloworld"` | 服务唯一标识，默认 `bkmonitor-llm-agent`。 |
+| `endpoint` | 是 | `"http://127.0.0.1:4318"` | OT 数据上报地址，请根据页面接入指引填写。 |
+| `api_key` | 是 | `"xxx"` | 蓝鲸 APM 应用 Token。 |"""
 
 
 class ViewLlmData(metaclass=base.FieldMeta):
