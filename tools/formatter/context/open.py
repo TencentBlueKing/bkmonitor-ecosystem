@@ -574,20 +574,8 @@ class ViewLlmData(metaclass=base.FieldMeta):
     class Meta:
         name = "VIEW_LLM_DATA"
         scope = base.ScopeType.OPEN.value
-        value = """#### 4.2.1 LLM 观测与调用链
+        value = """上报成功后，进入蓝鲸监控 APM 对应应用的 **LLM 观测** 页面，按服务名筛选即可查看观测数据：
 
-上报成功后，进入蓝鲸监控 APM 对应应用的 **LLM 观测** 页面，按服务名筛选即可查看以下信息：
-
-- **Agent 执行线**：完整展示 `invoke_agent`、`chat`（模型调用）与 `execute_tool`（工具执行）的父子链路与耗时分布。
-- **输入输出与工具详情**：在节点详情中查看标准 `parts` 结构的对话输入输出摘要、工具入参及返回结果。
-- **Token 与缓存统计**：查看单次及会话维度的输入 Token、输出 Token、缓存读取/写入 Token 与推理 Token 用量，并支持按会话 ID 聚合多轮对话。
-
-#### 4.2.2 LLM 核心指标
-
-`bkm-llm-sdk` 会同步上报以下 OpenTelemetry GenAI 标准指标，可在 APM **指标检索** 中按服务名与模型维度查询：
-
-| 指标 | 说明 |
-| --- | --- |
-| `gen_ai.client.operation.duration` | 模型调用或向量化操作耗时（单位：秒） |
-| `gen_ai.client.token.usage` | 输入与输出 Token 用量分布（按 `gen_ai.token.type` 区分） |
-| `gen_ai.server.time_to_first_token` | 流式响应首包耗时 TTFT（单位：秒） |"""
+- Agent 执行线：展示 `invoke_agent`、`chat`（模型调用）与 `execute_tool`（工具执行）的父子链路和耗时分布。
+- 输入输出与工具详情：在节点详情中查看标准 `parts` 结构的对话输入输出摘要、工具入参及返回结果。
+- Token 与缓存统计：查看单次及会话维度的输入 Token、输出 Token、缓存读写 Token 与推理 Token 用量，并支持按会话 ID 聚合多轮对话。"""

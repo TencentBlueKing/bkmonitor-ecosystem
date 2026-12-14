@@ -102,7 +102,7 @@ with bkm_llm_sdk.trace_context(
 
 - LangChain 与 LangGraph 会自动捕获链、图节点、模型调用和工具执行。多轮对话通过 `trace_context()` 聚合。
 - Google ADK 优先复用 ADK 原生 OpenTelemetry 埋点，由 SDK 统一对齐内容采集策略和 Token 口径。
-- 其余支持框架（见 2.2 节）无需改动业务调用代码即可自动采集。
+- 其余支持框架（见「安装 SDK」中的框架列表）无需改动业务调用代码即可自动采集。
 
 ### 3.2 手动插桩（装饰器）
 
