@@ -1,4 +1,4 @@
-# Python（bkm-llm-sdk / LLM Agent）接入
+# Python（LLM SDK）接入
 
 本指南介绍如何通过 `bkm-llm-sdk` 将 Python LLM 与 Agent 应用的调用链、指标和日志上报到蓝鲸应用性能监控（APM）。
 
