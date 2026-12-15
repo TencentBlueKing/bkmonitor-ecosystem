@@ -68,6 +68,13 @@ class ReferActiveProfilingUrl(metaclass=base.FieldMeta):
         value = "https://github.com/TencentBlueKing/bkmonitor-ecosystem/blob/master/docs/open/common/active-profiling/README.md"
 
 
+class ReferAgentLlmUrl(metaclass=base.FieldMeta):
+    class Meta:
+        name = "REFER_AGENT_LLM_URL"
+        scope = base.ScopeType.OPEN.value
+        value = "https://github.com/TencentBlueKing/bkmonitor-ecosystem/blob/master/docs/open/common/ai/agent-llm.md"
+
+
 class TermIntro(metaclass=base.FieldMeta):
     class Meta:
         name = "TERM_INTRO"
@@ -550,3 +557,25 @@ class LogsHttpLearnMore(metaclass=base.FieldMeta):
 * 了解 <a href="#" target="_blank">容器日志自定义上报使用文档</a>。
 
 * 了解 <a href="#" target="_blank">容器日志采集器安装</a>。"""
+
+
+class BkmLlmSdkInitParameters(metaclass=base.FieldMeta):
+    class Meta:
+        name = "BKM_LLM_SDK_INIT_PARAMETERS"
+        scope = base.ScopeType.OPEN.value
+        value = """| 参数 | 必填 | 推荐值 | 说明 |
+| --- | --- | --- | --- |
+| `service_name` | 否 | `"helloworld"` | 服务唯一标识，默认 `bkmonitor-llm-agent`。 |
+| `endpoint` | 是 | `"http://127.0.0.1:4318"` | OT 数据上报地址，请根据页面接入指引填写。 |
+| `api_key` | 是 | `"xxx"` | 蓝鲸 APM 应用 Token。 |"""
+
+
+class ViewLlmData(metaclass=base.FieldMeta):
+    class Meta:
+        name = "VIEW_LLM_DATA"
+        scope = base.ScopeType.OPEN.value
+        value = """上报成功后，进入蓝鲸监控 APM 对应应用的 **LLM 观测** 页面，按服务名筛选即可查看观测数据：
+
+- Agent 执行线：展示 `invoke_agent`、`chat`（模型调用）与 `execute_tool`（工具执行）的父子链路和耗时分布。
+- 输入输出与工具详情：在节点详情中查看标准 `parts` 结构的对话输入输出摘要、工具入参及返回结果。
+- Token 与缓存统计：查看单次及会话维度的输入 Token、输出 Token、缓存读写 Token 与推理 Token 用量，并支持按会话 ID 聚合多轮对话。"""
