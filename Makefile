@@ -31,6 +31,7 @@ render:
 	@if [ -f "tools/formatter/context/inner.py" ]; then \
   		$(PYTHON) ./tools/sync/inner/docs_mappings_validate.py; \
 		mv -f docs/inner/inner/cookbook/Quickstarts/events/README.md docs/inner/cookbook/Quickstarts/events/README.md; \
+		mv -f docs/inner/inner/cookbook/Quickstarts/logs/README.md docs/inner/cookbook/Quickstarts/logs/README.md; \
 		mv -f docs/inner/inner/cookbook/Quickstarts/metrics/README.md docs/inner/cookbook/Quickstarts/metrics/README.md; \
 		mv -f docs/inner/inner/README.md docs/inner/README.md; \
 		\
