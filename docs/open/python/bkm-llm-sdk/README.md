@@ -2,8 +2,6 @@
 
 本指南介绍如何通过 `bkm-llm-sdk` 将 Python LLM 与 Agent 应用的调用链、指标和日志上报到蓝鲸应用性能监控（APM）。
 
-`bkm-llm-sdk` 基于阿里巴巴开源 <a href="https://github.com/alibaba/loongsuite-python" target="_blank">loongsuite-python</a>（Apache-2.0 协议）封装，支持主流 Agent 框架零代码自动插桩与装饰器手动埋点。
-
 ## 1. 前置准备
 
 ### 1.1 术语介绍
