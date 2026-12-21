@@ -8,44 +8,72 @@
 
 | 字段 | 状态 | 类型 | 描述 | 备注 |
 | --- | --- | --- | --- | --- |
-| `event_name` *[1]* | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `enum` | 事件名 | `"pipeline_status_info"` |
 | `time` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `int` | 数据上报时间（Unix 毫秒） | `1700000000000` |
+| `event_name` *[1]* | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `enum` | 事件名 | `"pipeline_status_info"` |
 | `target` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `string` | 事件来源标识 | `"p-1a2b3c4d5e6f"` |
-| `event.content` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `string` | 事件内容 | `"流水线执行"` |
 | `event.count` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `int` | 事件数 | `1` |
 | `type` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `string` | 事件类型 | `"Warning"` |
-| `event.extra.duration` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `int` | 持续时间（毫秒） | `125000` |
-| `event.extra.queueDuration` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `int` | 排队时间（毫秒） | `125000` |
-| `event.extra.reviewDuration` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `int` | 审核时间（毫秒） | `125000` |
-| `event.extra.executeDuration` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `int` | 执行时间（毫秒） | `125000` |
-| `event.extra.startTime` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `int` | 启动时间（Unix 毫秒） | `1700000000000` |
-| `event.extra.endTime` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `int` | 事件结束时间（Unix 毫秒） | `1700000000000` |
-| `event.extra.elapsed` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `int` | 事件耗时（毫秒） | `125000` |
-| `event.extra.rate` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `float` | 事件速率 | `1.0` |
-| `event.extra.bytes` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `int` | 事件大小（字节） | `1024` |
+| `dimensions.buildId` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `string` | 构建 ID | `"b-1a2b3c4d5e6f7a8b9c0d"` |
+| `dimensions.buildNum` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `int` | 构建号 | `1` |
 | `dimensions.domain` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `string` | 事件域 | `"CICD"` |
-| `dimensions.source` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `string` | 事件来源 | `"BKCI"` |
-| `dimensions.level` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `string` | 流水线组件层级 | `"PIPELINE"` |
-| `dimensions.projectId` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `string` | 项目 ID | `"demo-project"` |
+| `dimensions.eventType` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `string` | 事件状态类型 | `"BUILD_END"` |
+| `dimensions.executeCount` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `int` | 执行次数 | `1` |
+| `dimensions.gitRepoUrl` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `string` | 仓库地址 | `"https://github.com/xxx/yyy"` |
+| `dimensions.gitType` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `string` | 仓库类型 | `"GIT"` |
+| `dimensions.level` *[2]* | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `string` | 流水线组件层级 | `"PIPELINE"` |
 | `dimensions.pipelineId` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `string` | 流水线 ID | `"p-1a2b3c4d5e6f"` |
 | `dimensions.pipelineName` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `string` | 流水线名称 | `"daily-build"` |
-| `dimensions.buildId` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `string` | 构建 ID | `"b-1a2b3c4d5e6f7a8b9c0d"` |
-| `dimensions.trigger` *[2]* | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `enum` | 任务类型 | `"MANUAL"` |
+| `dimensions.projectId` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `string` | 项目 ID | `"demo-project"` |
+| `dimensions.source` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `string` | 事件来源 | `"BKCI"` |
+| `dimensions.trigger` *[3]* | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `enum` | 任务类型 | `"MANUAL"` |
+| `dimensions.status` *[4]* | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `enum` | 任务状态 | `"SUCCEED"` |
 | `dimensions.triggerUser` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `string` | 任务创建用户 | `"admin"` |
-| `dimensions.status` *[3]* | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `enum` | 任务状态 | `"FAILED"` |
-| `dimensions.duration` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `int` | 执行耗时（毫秒） | `125000` |
-| `dimensions.startTime` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `int` | 启动时间（Unix 毫秒） | `1700000000000` |
+| `dimensions.type` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `string` | 事件类型 | `"Normal"` |
+| `event.content` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `string` | 事件内容 | `"build status for SUCCEED"` |
+| `event.extra.duration` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `int` | 持续时间（毫秒） | `125000` |
+| `event.extra.executeDuration` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `int` | 执行耗时（毫秒） | `125000` |
+| `event.extra.queueDuration` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `int` | 排队耗时（毫秒） | `125000` |
+| `event.extra.reviewDuration` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `int` | 审核耗时（毫秒） | `125000` |
+| `event.extra.startTime` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `int` | 启动时间（Unix 毫秒） | `1700000000000` |
+| `event.extra.systemDuration` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `int` | 系统耗时（毫秒） | `125000` |
+| `dimensions.agent` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `string` | 请求来源 | `"BUILDER"` |
+| `dimensions.clientIp` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `string` | 客户端 IP | `"1.2.3.4"` |
+| `dimensions.env` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `string` | 环境 | `"test"` |
+| `dimensions.fullPath` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `string` | 完整路径 | `"https://github.com/xxx/yyy/zzz/xxx.log"` |
+| `dimensions.host` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `string` | 主机 | `"1.2.3.4"` |
+| `dimensions.instance` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `string` | 实例 | `"1.2.3.4"` |
+| `dimensions.repoName` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `string` | 仓库名称 | `"xxx/yyy"` |
+| `dimensions.serverIp` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `string` | 服务器 IP | `"1.2.3.4"` |
+| `dimensions.service` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `string` | 服务 | `"1.2.3.4"` |
+| `dimensions.sha256` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `string` | SHA256 | `"1234567890"` |
+| `dimensions.storage` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `string` | 存储 | `"1.2.3.4"` |
+| `dimensions.userId` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `string` | 用户 ID | `"admin"` |
+| `event.extra.bytes` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `int` | 事件大小（字节） | `1024` |
+| `event.extra.elapsed` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `int` | 事件耗时（毫秒） | `125000` |
+| `event.extra.value` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `int` | 事件值 | `1` |
 
 **[1] `event_name`**
 
 | 值 | 描述 |
 | --- | --- |
 | `pipeline_status_info` | 流水线执行 |
+| `pipeline_job_status_info` | 流水线 Job 执行 |
 | `pipeline_step_status_info` | 流水线 Stage 执行 |
+| `pipeline_stage_status_info` | 流水线 Stage 执行 |
 
 `event_name` 为 `pipeline_status_info` 时上报流水线整体执行状态；为 `pipeline_step_status_info` 时上报单个 Stage 的执行状态，两者字段结构一致。
 
-**[2] `dimensions.trigger`**
+**[2] `dimensions.level`**
+
+| 值 | 描述 |
+| --- | --- |
+| `PIPELINE` | 流水线层级事件 |
+| `STAGE` | STAGE 层级事件 |
+| `JOB` | JOB 层级事件 |
+| `AGENT` | 构建机层级事件 |
+| `STEP` | STEP 层级事件 |
+
+**[3] `dimensions.trigger`**
 
 | 值 | 描述 |
 | --- | --- |
@@ -56,7 +84,7 @@
 | `PIPELINE` | 流水线 |
 | `REMOTE` | 远程触发 |
 
-**[3] `dimensions.status`**
+**[4] `dimensions.status`**
 
 | 值 | 描述 |
 | --- | --- |
