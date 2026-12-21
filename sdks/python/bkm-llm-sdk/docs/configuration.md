@@ -39,6 +39,8 @@ bkm_llm_sdk.init(
 | `logs.enabled` | `True` | 是否开启 OTLP Logs 导出 |
 | `metrics.enabled` | `True` | 是否开启 OTLP Metrics 导出 |
 
+当 `gen_ai.input.messages` 超过单条属性上限时，SDK 优先保留最近的完整消息，并按原顺序上报。若最新消息本身超限，单个文本块保留末尾，结构化参数按 JSON 裁剪。发生裁剪或因上限过小而省略消息时，Span 会携带 `bk.gen_ai.input.messages.truncated=true`。
+
 ## 0x02 会话与用户透传
 
 `bkm_llm_sdk.trace_context()` 用于在请求入口为整条调用链注入会话 ID、用户 ID 和自定义业务维度：

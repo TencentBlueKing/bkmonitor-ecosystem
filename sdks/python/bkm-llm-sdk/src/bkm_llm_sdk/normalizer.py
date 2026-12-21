@@ -199,7 +199,71 @@ def _truncate_json_or_text(raw: str, limit: int) -> str | None:
     return None
 
 
+def _fit_input_tail(message: Any, limit: int) -> str | None:
+    """只剩一条也放不下时保留文本尾部，结构化参数沿用 JSON 裁剪规则。"""
+    parts = message.get("parts", [message]) if isinstance(message, dict) else None
+    if isinstance(parts, list) and len(parts) == 1 and isinstance(parts[0], dict):
+        part = parts[0]
+        for key in ("content", "text", "response"):
+            value = part.get(key)
+            if not isinstance(value, str):
+                continue
+            # 去掉正文后的长度已经包含引号，后续只计算转义后的字符数。
+            part[key] = ""
+            budget = limit - len(_dump_compact(message))
+            if budget < 0:
+                part[key] = value
+                break
+            low, high = 0, min(len(value), budget)
+            while low < high:
+                mid = (low + high + 1) // 2
+                if len(_dump_compact(value[-mid:])) - 2 <= budget:
+                    low = mid
+                else:
+                    high = mid - 1
+            part[key] = value[-low:] if low else ""
+            return _dump_compact(message)
+    trimmed = _truncate_messages_json(_dump_compact([message]), limit + 2)
+    return trimmed[1:-1] if trimmed else None
+
+
+def _limit_input_messages(out: dict[str, Any], limit: int) -> None:
+    """从最近一轮向前保留完整消息，避免旧提示词占满预算。"""
+    key = "gen_ai.input.messages"
+    raw = out.get(key)
+    if not isinstance(raw, str) or len(raw) <= limit:
+        return
+    try:
+        messages = json.loads(raw)
+    except (ValueError, RecursionError):
+        messages = None
+    if not isinstance(messages, list):
+        out.pop(key)
+        out["bk.gen_ai.input.messages.truncated"] = True
+        return
+
+    remaining = limit - 2  # 数组括号
+    kept: list[str] = []
+    for message in reversed(messages):
+        encoded = _dump_compact(message)
+        if len(encoded) > remaining:
+            out["bk.gen_ai.input.messages.truncated"] = True
+            if not kept and remaining > 0:
+                tail = _fit_input_tail(message, remaining)
+                if tail:
+                    kept.append(tail)
+            break
+        kept.append(encoded)
+        remaining -= len(encoded) + 1  # 下一条前的逗号
+    if kept or (not messages and limit >= 2):
+        out[key] = "[" + ",".join(reversed(kept)) + "]"
+    else:
+        out.pop(key)
+        out["bk.gen_ai.input.messages.truncated"] = True
+
+
 def _apply_content_length_limit(out: dict[str, Any], limit: int) -> None:
+    _limit_input_messages(out, limit)
     for key in _JSON_MESSAGE_KEYS:
         val = out.get(key)
         if isinstance(val, str) and len(val) > limit:
