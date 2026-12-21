@@ -141,6 +141,54 @@ def _fit_messages_shell(data: list[Any], limit: int) -> tuple[list[Any], int] | 
     return None
 
 
+def _is_reasoning(part: Any) -> bool:
+    return isinstance(part, dict) and part.get("type") in ("reasoning", "thinking")
+
+
+def _clear_reasoning(messages: list[Any]) -> list[tuple[dict[str, Any], str, str]]:
+    reasoning: list[tuple[dict[str, Any], str, str]] = []
+    for message in messages:
+        parts = message.get("parts") if isinstance(message, dict) else None
+        if not isinstance(parts, list):
+            continue
+        for part in parts:
+            if not _is_reasoning(part):
+                continue
+            for field in ("content", "text", "thinking"):
+                value = part.get(field)
+                if isinstance(value, str):
+                    reasoning.append((part, field, value))
+                    part[field] = ""
+    return reasoning
+
+
+def _fit_reasoning(messages: list[Any], limit: int) -> None:
+    """先预留正文和工具调用序列化后的长度，再分配推理内容的额度。"""
+    reasoning = _clear_reasoning(messages)
+    if not reasoning:
+        return
+    remaining = limit - len(_dump_compact(messages))
+    if remaining < 0:
+        # 推理块的空壳也放不下时，优先移除它，保留同一条消息中的有效回答。
+        for message in messages:
+            parts = message.get("parts") if isinstance(message, dict) else None
+            if isinstance(parts, list):
+                answer = [p for p in parts if not _is_reasoning(p)]
+                if answer:
+                    message["parts"] = answer
+        return
+    for part, field, value in reasoning:
+        low, high = 0, min(len(value), remaining)
+        while low < high:
+            mid = (low + high + 1) // 2
+            if len(_dump_compact(value[:mid])) - 2 <= remaining:
+                low = mid
+            else:
+                high = mid - 1
+        part[field] = value[:low]
+        remaining -= len(_dump_compact(part[field])) - 2
+
+
 def _truncate_messages_json(raw: str, limit: int) -> str | None:
     """Truncate OTel GenAI message list JSON to <= limit chars while preserving valid JSON."""
     if len(raw) <= limit:
@@ -151,6 +199,10 @@ def _truncate_messages_json(raw: str, limit: int) -> str | None:
         return None
     if not isinstance(data, list):
         return None
+    return _fit_messages(data, limit)
+
+
+def _fit_messages(data: list[Any], limit: int) -> str | None:
     fitted = _fit_messages_shell(data, limit)
     if fitted is None:
         return None
@@ -175,6 +227,23 @@ def _trim_json_value(val: Any, remaining: list[int]) -> Any:
     if isinstance(val, list):
         return [_trim_json_value(item, remaining) for item in val]
     return val
+
+
+def _limit_output_messages(out: dict[str, Any], raw: str, limit: int) -> str | None:
+    try:
+        data = json.loads(raw)
+    except (ValueError, RecursionError):
+        data = None
+    if isinstance(data, list):
+        compact = _dump_compact(data)
+        if len(compact) <= limit:
+            return compact
+    out["bk.gen_ai.output.messages.truncated"] = True
+    if not isinstance(data, list):
+        return None
+    _fit_reasoning(data, limit)
+    compact = _dump_compact(data)
+    return compact if len(compact) <= limit else _fit_messages(data, limit)
 
 
 def _truncate_json_or_text(raw: str, limit: int) -> str | None:
@@ -203,7 +272,10 @@ def _apply_content_length_limit(out: dict[str, Any], limit: int) -> None:
     for key in _JSON_MESSAGE_KEYS:
         val = out.get(key)
         if isinstance(val, str) and len(val) > limit:
-            truncated = _truncate_messages_json(val, limit)
+            if key == "gen_ai.output.messages":
+                truncated = _limit_output_messages(out, val, limit)
+            else:
+                truncated = _truncate_messages_json(val, limit)
             if truncated is None:
                 out.pop(key, None)
             else:

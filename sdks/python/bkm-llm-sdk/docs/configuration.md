@@ -71,6 +71,8 @@ async def event_generator(sess_id: str, uid: str) -> AsyncIterator[str]:
 
 所有装饰器参数均为可选关键字参数（`name` 默认取函数名），支持无参使用，兼容同步函数、异步函数与生成器。
 
+输出消息超出 `max_content_length` 时，SDK 优先为最终正文和工具调用留出空间，再保留能放下的推理内容。若正文自身超限，仍可能被裁剪。发生裁剪或因上限过小而省略消息时，Span 会携带 `bk.gen_ai.output.messages.truncated=true`。
+
 | 装饰器或函数 | 可选参数 | 说明 |
 | --- | --- | --- |
 | `@agent` | `name`、`session_id`、`user_id` | Agent 入口，`session_id` 与 `user_id` 自动向下透传 |
