@@ -83,6 +83,8 @@ async def event_generator(sess_id: str, uid: str) -> AsyncIterator[str]:
 
 - *[1] `@tool` 提取的 `tool_call_id` 或 `call_id` 自动写入 `gen_ai.tool.call.id` 且不计入工具参数，不受 `capture_content=False` 影响。*
 
+当上游以 Python 字典字符串上报 `gen_ai.tool.call.arguments` 时，SDK 会尝试将其转换为 JSON，再执行长度限制。只转换可无损表示且不超过 16,384 个字符的标准字典表示，已有 JSON 和普通文本跳过转换。
+
 `@embedding`、`@chain` 与 `@task` 示例：
 
 ```python
