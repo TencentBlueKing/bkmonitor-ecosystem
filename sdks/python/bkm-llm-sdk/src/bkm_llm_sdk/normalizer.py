@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import ast
 import json
 import logging
 from collections.abc import Mapping, Sequence
@@ -65,6 +66,31 @@ _FINISH_REASON_MAP: dict[str, str] = {
     "MAX_TOKENS": "length",
 }
 _RAW_NORMALIZE_TOKENS = (*_FINISH_REASON_MAP, "base64_blob")
+
+
+def _normalize_tool_arguments(raw: str) -> str:
+    """兼容 LangChain 透传的 Python 字典表示，普通文本与合法 JSON 保持原样。"""
+    # 仅解析有界的字典候选，避免对任意大段工具输入构建语法树。
+    if len(raw) > 16_384 or not raw.startswith(("{'", '{"')) or not raw.endswith("}"):
+        return raw
+    try:
+        json.loads(raw)
+        return raw
+    except ValueError:
+        pass
+    except RecursionError:
+        return raw
+
+    try:
+        data = ast.literal_eval(raw)
+        # 仅接受字典原样输出，拒绝重复键、表达式及不能无损表示的 Python 类型。
+        if not isinstance(data, dict) or repr(data) != raw:
+            return raw
+        encoded = json.dumps(data, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+        encoded.encode("utf-8")
+        return encoded if json.loads(encoded) == data else raw
+    except (ValueError, SyntaxError, TypeError, OverflowError, RecursionError):
+        return raw
 
 
 def _normalize_finish_reason(value: Any) -> Any:
@@ -231,6 +257,9 @@ def _apply_content_policy(out: dict[str, Any], *, capture_content: bool, max_con
         for key in _CONTENT_CAPTURE_KEYS:
             out.pop(key, None)
         return
+    arguments = out.get("gen_ai.tool.call.arguments")
+    if isinstance(arguments, str):
+        out["gen_ai.tool.call.arguments"] = _normalize_tool_arguments(arguments)
     if max_content_length is not None and max_content_length > 0:
         _apply_content_length_limit(out, max_content_length)
 
