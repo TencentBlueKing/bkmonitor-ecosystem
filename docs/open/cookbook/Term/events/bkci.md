@@ -27,7 +27,7 @@
 | `dimensions.pipelineId` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `string` | 流水线 ID | `"p-1a2b3c4d5e6f"` |
 | `dimensions.pipelineName` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `string` | 流水线名称 | `"daily-build"` |
 | `dimensions.stepName` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `string` | 步骤名称 | `"Build"` |
-| `dimensions.errorMessage` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `string` | 错误信息 | `""` |
+| `dimensions.errorMessage` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `string` | 错误信息 | `"Script command execution failed with exit code(1)。"` |
 | `dimensions.projectId` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `string` | 项目 ID | `"demo-project"` |
 | `dimensions.source` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `string` | 事件来源 | `"BKCI"` |
 | `dimensions.trigger` *[3]* | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `enum` | 任务类型 | `"MANUAL"` |
