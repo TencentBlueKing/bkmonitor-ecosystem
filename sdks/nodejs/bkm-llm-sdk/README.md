@@ -1,10 +1,10 @@
-# bkm-llm-sdk
+# @blueking/bkm-llm-sdk
 
-`bkm-llm-sdk` 基于阿里巴巴开源的 [LoongSuite JS](https://github.com/alibaba/loongsuite-js) 和 [OpenTelemetry JS](https://github.com/open-telemetry/opentelemetry-js)（Apache-2.0 协议）封装，为蓝鲸监控提供 LLM 和 Agent 观测能力。
+`@blueking/bkm-llm-sdk` 基于阿里巴巴开源的 [LoongSuite JS](https://github.com/alibaba/loongsuite-js) 和 [OpenTelemetry JS](https://github.com/open-telemetry/opentelemetry-js)（Apache-2.0 协议）封装，为蓝鲸监控提供 LLM 和 Agent 观测能力。
 
 ## 0x01 安装
 
-在蓝鲸监控 APM 应用配置中获取上报地址（Endpoint）和 Token，再安装 `bkm-llm-sdk` 和所用产品对应的 npm 包。
+在蓝鲸监控 APM 应用配置中获取上报地址（Endpoint）和 Token，再安装 `@blueking/bkm-llm-sdk` 和所用产品对应的 npm 包。
 
 | 产品 | 额外依赖 | 完整示例 |
 | --- | --- | --- |
@@ -21,17 +21,17 @@
 SDK 支持 Node.js `20.6+`，通过 `npm` 安装（以下以 OpenAI 为例，按需替换为上表对应依赖）：
 
 ```bash
-npm install bkm-llm-sdk openai
+npm install @blueking/bkm-llm-sdk openai
 ```
 
-如需从源码打包本地安装，可在 SDK 根目录（Node.js `22.19+`）执行 `npm ci && npm pack`，再通过 `npm install ./bkm-llm-sdk-*.tgz` 安装。
+如需从源码打包本地安装，可在 SDK 根目录（Node.js `22.19+`）执行 `npm ci && npm pack`，再进入应用目录，执行 `npm install /path/to/blueking-bkm-llm-sdk-0.1.0.tgz`。请将路径和版本号替换为实际打包结果。
 
 ## 0x02 初始化
 
 使用 CommonJS 时，在入口模块加载 OpenAI 之前调用 `sdk.init()`，SDK 会自动采集模型调用。
 
 ```js
-const sdk = require("bkm-llm-sdk");
+const sdk = require("@blueking/bkm-llm-sdk");
 
 sdk.init({
   serviceName: "my-llm-agent",
@@ -111,7 +111,7 @@ const getWeather = sdk.tool(function getWeather({ city, toolCallId }) {
 TypeScript 5+ 项目也可以在类方法上使用标准装饰器（需关闭 `experimentalDecorators`）。
 
 ```ts
-import { tool } from "bkm-llm-sdk";
+import { tool } from "@blueking/bkm-llm-sdk";
 
 class WeatherService {
   @tool
@@ -139,3 +139,4 @@ const handleRequest = sdk.agent({ name: "custom_agent" })((raw) => {
 
 - [扩展配置](https://github.com/TencentBlueKing/bkmonitor-ecosystem/blob/master/sdks/nodejs/bkm-llm-sdk/docs/configuration.md)：介绍信号分组、会话透传、手动插桩和运行注意事项。
 - [各产品接入示例](https://github.com/TencentBlueKing/bkmonitor-ecosystem/blob/master/sdks/nodejs/bkm-llm-sdk/examples/README.md)：包含 8 个天气查询示例和 1 个 Pi Coding Agent 扩展。
+- [发布指南](https://github.com/TencentBlueKing/bkmonitor-ecosystem/blob/master/sdks/nodejs/bkm-llm-sdk/docs/releasing.md)：说明 npm 授权、版本标签和发布验证方式。

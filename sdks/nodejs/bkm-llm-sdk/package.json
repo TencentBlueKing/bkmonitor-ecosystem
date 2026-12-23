@@ -1,13 +1,17 @@
 {
-  "name": "bkm-llm-sdk",
+  "name": "@blueking/bkm-llm-sdk",
   "version": "0.1.0",
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
   "description": "BlueKing Monitor Node.js SDK for LLM & Agent observability based on LoongSuite OpenTelemetry.",
   "author": "TencentBlueKing <contactus_bk@tencent.com>",
   "license": "MIT",
   "homepage": "https://github.com/TencentBlueKing/bkmonitor-ecosystem/tree/master/sdks/nodejs/bkm-llm-sdk",
   "repository": {
     "type": "git",
-    "url": "https://github.com/TencentBlueKing/bkmonitor-ecosystem.git",
+    "url": "git+https://github.com/TencentBlueKing/bkmonitor-ecosystem.git",
     "directory": "sdks/nodejs/bkm-llm-sdk"
   },
   "bugs": {

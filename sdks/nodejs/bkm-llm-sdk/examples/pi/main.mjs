@@ -9,7 +9,7 @@
 import { Agent } from "@earendil-works/pi-agent-core";
 import { createModels } from "@earendil-works/pi-ai";
 import { openaiProvider } from "@earendil-works/pi-ai/providers/openai";
-import { instrumentPi } from "bkm-llm-sdk";
+import { instrumentPi } from "@blueking/bkm-llm-sdk";
 import { run } from "../run.mjs";
 
 await run("pi", async (question) => {
