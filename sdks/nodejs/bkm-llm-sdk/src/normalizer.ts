@@ -6,8 +6,8 @@
 // an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the
 // specific language governing permissions and limitations under the License.
 
-import type { Attributes } from "@opentelemetry/api";
-import type { SpanExporter, ReadableSpan } from "@opentelemetry/sdk-trace";
+import type { Attributes } from '@opentelemetry/api';
+import type { SpanExporter, ReadableSpan } from '@opentelemetry/sdk-trace';
 
 export interface TraceExporterConfig {
   captureContent?: boolean;
@@ -16,50 +16,50 @@ export interface TraceExporterConfig {
 }
 
 const aliases = {
-  "gen_ai.usage.cache_creation.input_tokens": "gen_ai.usage.cache_write.input_tokens",
-  "gen_ai.session.id": "gen_ai.conversation.id",
-  "gen_ai.user.id": "user.id",
-  "gen_ai.system": "gen_ai.provider.name",
+  'gen_ai.usage.cache_creation.input_tokens': 'gen_ai.usage.cache_write.input_tokens',
+  'gen_ai.session.id': 'gen_ai.conversation.id',
+  'gen_ai.user.id': 'user.id',
+  'gen_ai.system': 'gen_ai.provider.name',
 };
 const reasons = new Map(
   Object.entries({
-    tool_calls: "tool_call",
-    tool_use: "tool_call",
-    end_turn: "stop",
-    stop_sequence: "stop",
-    STOP: "stop",
-    max_tokens: "length",
-    MAX_TOKENS: "length",
+    tool_calls: 'tool_call',
+    tool_use: 'tool_call',
+    end_turn: 'stop',
+    stop_sequence: 'stop',
+    STOP: 'stop',
+    max_tokens: 'length',
+    MAX_TOKENS: 'length',
   }),
 );
 const messageKeys = new Set([
-  "gen_ai.input.messages",
-  "gen_ai.output.messages",
-  "gen_ai.system_instructions",
+  'gen_ai.input.messages',
+  'gen_ai.output.messages',
+  'gen_ai.system_instructions',
 ]);
 const contentKeys = new Set([
   ...messageKeys,
-  "anthropic.tool_result.content",
-  "gen_ai.tool.call.arguments",
-  "gen_ai.tool.call.result",
-  "gen_ai.tool.definitions",
-  "gen_ai.prompt",
-  "gen_ai.completion",
-  "gcp.vertex.agent.llm_request",
-  "gcp.vertex.agent.llm_response",
-  "gcp.vertex.agent.tool_call_args",
-  "gcp.vertex.agent.tool_response",
+  'anthropic.tool_result.content',
+  'gen_ai.tool.call.arguments',
+  'gen_ai.tool.call.result',
+  'gen_ai.tool.definitions',
+  'gen_ai.prompt',
+  'gen_ai.completion',
+  'gcp.vertex.agent.llm_request',
+  'gcp.vertex.agent.llm_response',
+  'gcp.vertex.agent.tool_call_args',
+  'gcp.vertex.agent.tool_response',
 ]);
-const textFields = new Set(["content", "text", "arguments", "response", "data"]);
+const textFields = new Set(['content', 'text', 'arguments', 'response', 'data']);
 
 function trimJsonValue(val: unknown, remaining: [number]): unknown {
-  if (typeof val === "string") {
+  if (typeof val === 'string') {
     const take = Math.min(val.length, remaining[0]);
     remaining[0] -= take;
     return val.slice(0, take);
   }
   if (Array.isArray(val)) return val.map((item) => trimJsonValue(item, remaining));
-  if (val && typeof val === "object") {
+  if (val && typeof val === 'object') {
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(val)) out[k] = trimJsonValue(v, remaining);
     return out;
@@ -71,13 +71,13 @@ function trimMessageObject(obj: Record<string, unknown>, remaining: [number]): R
   const out: Record<string, unknown> = { ...obj };
   for (const field of textFields) {
     const val = out[field];
-    if (typeof val === "string" || (val && typeof val === "object")) {
+    if (typeof val === 'string' || (val && typeof val === 'object')) {
       out[field] = trimJsonValue(val, remaining);
     }
   }
   if (Array.isArray(out.parts)) {
     out.parts = out.parts.map((part) =>
-      part && typeof part === "object" && !Array.isArray(part)
+      part && typeof part === 'object' && !Array.isArray(part)
         ? trimMessageObject(part as Record<string, unknown>, remaining)
         : part,
     );
@@ -109,7 +109,7 @@ function truncateMessages(list: unknown[], limit: number): string | undefined {
     const remaining: [number] = [budget];
     return JSON.stringify(
       subset.map((item) =>
-        item && typeof item === "object" && !Array.isArray(item)
+        item && typeof item === 'object' && !Array.isArray(item)
           ? trimMessageObject(item as Record<string, unknown>, remaining)
           : item,
       ),
@@ -132,7 +132,7 @@ function truncateMessages(list: unknown[], limit: number): string | undefined {
 // Keep the message envelope intact. Budget the serialized value, including JSON escapes.
 function content(key: string, raw: unknown, limit?: number) {
   let value = raw;
-  if (typeof raw === "string") {
+  if (typeof raw === 'string') {
     try {
       value = JSON.parse(raw);
     } catch {
@@ -142,14 +142,14 @@ function content(key: string, raw: unknown, limit?: number) {
   if (messageKeys.has(key)) {
     if (!Array.isArray(value)) return;
     value = value.map((msg) => {
-      if (!msg || typeof msg !== "object") return msg;
+      if (!msg || typeof msg !== 'object') return msg;
       const copy = { ...msg };
       if (msg.finish_reason) copy.finish_reason = reasons.get(msg.finish_reason) ?? msg.finish_reason;
-      if (msg.type === "base64_blob") copy.type = "blob";
+      if (msg.type === 'base64_blob') copy.type = 'blob';
       if (Array.isArray(msg.parts))
         copy.parts = msg.parts.map((part: unknown) =>
-          part && typeof part === "object" && "type" in part && part.type === "base64_blob"
-            ? { ...part, type: "blob" }
+          part && typeof part === 'object' && 'type' in part && part.type === 'base64_blob'
+            ? { ...part, type: 'blob' }
             : part,
         );
       return copy;
@@ -158,10 +158,10 @@ function content(key: string, raw: unknown, limit?: number) {
   const json = JSON.stringify(value);
   if (limit === undefined || json.length <= limit) return json;
   if (messageKeys.has(key)) return truncateMessages(value as unknown[], limit);
-  if (value && typeof value === "object") {
+  if (value && typeof value === 'object') {
     return fitBudget(limit, (budget) => JSON.stringify(trimJsonValue(value, [budget])));
   }
-  return typeof raw === "string" ? raw.slice(0, limit) : json.slice(0, limit);
+  return typeof raw === 'string' ? raw.slice(0, limit) : json.slice(0, limit);
 }
 
 export function normalizeAttributes(attributes: Attributes, options: TraceExporterConfig = {}): Attributes {
@@ -170,19 +170,19 @@ export function normalizeAttributes(attributes: Attributes, options: TraceExport
     if (out[key] != null) out[target] ??= out[key];
     delete out[key];
   }
-  delete out["gen_ai.span.kind"];
-  const ns = out["gen_ai.response.time_to_first_token"];
-  if (typeof ns === "number" && ns >= 0) out["gen_ai.response.time_to_first_chunk"] ??= ns / 1e9;
-  delete out["gen_ai.response.time_to_first_token"];
-  const finish = out["gen_ai.response.finish_reasons"] ?? out["anthropic.message.stop_reason"];
-  delete out["anthropic.message.stop_reason"];
+  delete out['gen_ai.span.kind'];
+  const ns = out['gen_ai.response.time_to_first_token'];
+  if (typeof ns === 'number' && ns >= 0) out['gen_ai.response.time_to_first_chunk'] ??= ns / 1e9;
+  delete out['gen_ai.response.time_to_first_token'];
+  const finish = out['gen_ai.response.finish_reasons'] ?? out['anthropic.message.stop_reason'];
+  delete out['anthropic.message.stop_reason'];
   if (finish != null)
-    out["gen_ai.response.finish_reasons"] = (Array.isArray(finish) ? finish : [finish])
+    out['gen_ai.response.finish_reasons'] = (Array.isArray(finish) ? finish : [finish])
       .map(String)
       .map((r) => reasons.get(r) ?? r);
-  const tool = out["gen_ai.tool.type"];
-  if (tool != null && !["function", "extension", "datastore"].includes(String(tool)))
-    out["gen_ai.tool.type"] = "function";
+  const tool = out['gen_ai.tool.type'];
+  if (tool != null && !['function', 'extension', 'datastore'].includes(String(tool)))
+    out['gen_ai.tool.type'] = 'function';
   for (const key of Object.keys(out)) {
     if (!contentKeys.has(key) && !/^gen_ai\.(prompt|completion)\./.test(key)) continue;
     const raw = out[key];
@@ -203,7 +203,7 @@ export class BkGenAiSpanExporter implements SpanExporter {
     private delegate: SpanExporter,
     private options: TraceExporterConfig = {},
   ) {}
-  export(spans: ReadableSpan[], callback: Parameters<SpanExporter["export"]>[1]) {
+  export(spans: ReadableSpan[], callback: Parameters<SpanExporter['export']>[1]) {
     const normalize = (attrs: Attributes) => normalizeAttributes(attrs, this.options);
     // ReadableSpan can contain prototype getters. Shadow only the fields being exported,
     // and isolate normalization failures to the affected span.

@@ -6,10 +6,10 @@
 // an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the
 // specific language governing permissions and limitations under the License.
 
-import { begin, type Operation } from "./telemetry";
-import { context, createContextKey, trace, type Context, type Span } from "@opentelemetry/api";
-import { runtime, contextAttributes, withAgentName, traceContext, type TraceContext } from "./context";
-import { observe, ResponseCollector } from "./messages";
+import { begin, type Operation } from './telemetry';
+import { context, createContextKey, trace, type Context, type Span } from '@opentelemetry/api';
+import { runtime, contextAttributes, withAgentName, traceContext, type TraceContext } from './context';
+import { observe, ResponseCollector } from './messages';
 
 export interface SpanOptions extends TraceContext {
   name?: string;
@@ -17,7 +17,7 @@ export interface SpanOptions extends TraceContext {
   model?: string;
   provider?: string;
   toolCallId?: string;
-  toolType?: "function" | "extension" | "datastore";
+  toolType?: 'function' | 'extension' | 'datastore';
   agentId?: string;
 }
 // The client owns all request/response objects. Only project known fields;
@@ -29,7 +29,7 @@ export interface Adapter {
 }
 
 type Fn = (...args: any[]) => any;
-const modelCall = createContextKey("bkm-llm-sdk.model");
+const modelCall = createContextKey('bkm-llm-sdk.model');
 /** @internal */
 export class Invocation {
   private ended = false;
@@ -61,12 +61,12 @@ export class Invocation {
     }
   }
   private fail(error: unknown): never {
-    this.end(undefined, error instanceof Error ? (error.constructor?.name ?? "Error") : "Error");
+    this.end(undefined, error instanceof Error ? (error.constructor?.name ?? 'Error') : 'Error');
     throw error;
   }
   private step(
     iterator: Iterator<unknown> | AsyncIterator<unknown>,
-    key: "next" | "return" | "throw",
+    key: 'next' | 'return' | 'throw',
     args: unknown[],
   ) {
     const complete = (item: IteratorResult<unknown>) => {
@@ -87,9 +87,9 @@ export class Invocation {
     return new Proxy(source, {
       get: (obj, key, proxy) => {
         const member = Reflect.get(obj, key, obj);
-        if (typeof member !== "function") return member;
+        if (typeof member !== 'function') return member;
         if (key === Symbol.asyncIterator || key === Symbol.iterator) return () => proxy;
-        if (key === "next" || key === "throw" || key === "return")
+        if (key === 'next' || key === 'throw' || key === 'return')
           return (...args: unknown[]) => this.step(obj, key, args);
         return member.bind(obj);
       },
@@ -104,17 +104,17 @@ export class Invocation {
     }
   }
   private trackResult(value: any) {
-    if (typeof value?.next === "function" && (value[Symbol.iterator] || value[Symbol.asyncIterator]))
+    if (typeof value?.next === 'function' && (value[Symbol.iterator] || value[Symbol.asyncIterator]))
       return this.iterator(value);
-    if (typeof value?.[Symbol.asyncIterator] === "function") {
+    if (typeof value?.[Symbol.asyncIterator] === 'function') {
       // OpenAI uses the same iterator factory for for-await, tee() and toReadableStream().
       // Wrap it once so consuming both branches of a tee records each chunk only once.
-      const factory = Object.getOwnPropertyDescriptor(value, "iterator");
+      const factory = Object.getOwnPropertyDescriptor(value, 'iterator');
       if (
         factory?.writable &&
-        typeof factory.value === "function" &&
-        typeof value.tee === "function" &&
-        typeof value.toReadableStream === "function"
+        typeof factory.value === 'function' &&
+        typeof value.tee === 'function' &&
+        typeof value.toReadableStream === 'function'
       ) {
         value.iterator = (...args: unknown[]) => this.iterator(factory.value.apply(value, args));
         return value;
@@ -123,7 +123,7 @@ export class Invocation {
         get: (obj, key) => {
           const member = Reflect.get(obj, key, obj);
           if (key === Symbol.asyncIterator) return () => this.iterator(member.call(obj));
-          return typeof member === "function" ? member.bind(obj) : member;
+          return typeof member === 'function' ? member.bind(obj) : member;
         },
       });
     }
@@ -139,14 +139,14 @@ export class Invocation {
     }
     // Instrumentation failures after the call must preserve the original result.
     try {
-      if (typeof value?.then !== "function") return this.result(value);
+      if (typeof value?.then !== 'function') return this.result(value);
       const follow = (promise: Promise<unknown>) =>
         promise.then(
           (data) => this.result(data),
           (err) => this.fail(err),
         );
       // APIPromise parses lazily. Calling then here would consume asResponse() bodies.
-      if (typeof value.parse === "function" && typeof value.asResponse === "function") {
+      if (typeof value.parse === 'function' && typeof value.asResponse === 'function') {
         const parse = value.parse.bind(value),
           raw = value.asResponse.bind(value);
         let parsed: Promise<unknown> | undefined;
@@ -180,38 +180,38 @@ export function start(
   const tracer = runtime.tracer;
   if (!tracer || !runtime.handler) return;
   const name = options.name || operation;
-  const modelOp = operation === "chat" || operation === "embeddings";
+  const modelOp = operation === 'chat' || operation === 'embeddings';
   const first = args[0] as { model?: unknown } | undefined;
   let model = options.model;
   if (modelOp && !model)
     observe(() => {
-      if (typeof first?.model === "string") model = first.model;
+      if (typeof first?.model === 'string') model = first.model;
     });
 
   const attrs = contextAttributes(parent);
-  attrs["gen_ai.operation.name"] = operation;
-  if (modelOp && model) attrs["gen_ai.request.model"] = model;
-  if (options.provider) attrs["gen_ai.provider.name"] = options.provider;
-  if (operation === "invoke_agent") {
-    attrs["gen_ai.agent.name"] = name;
-    if (options.agentId) attrs["gen_ai.agent.id"] = options.agentId;
-    if (options.description) attrs["gen_ai.agent.description"] = options.description;
+  attrs['gen_ai.operation.name'] = operation;
+  if (modelOp && model) attrs['gen_ai.request.model'] = model;
+  if (options.provider) attrs['gen_ai.provider.name'] = options.provider;
+  if (operation === 'invoke_agent') {
+    attrs['gen_ai.agent.name'] = name;
+    if (options.agentId) attrs['gen_ai.agent.id'] = options.agentId;
+    if (options.description) attrs['gen_ai.agent.description'] = options.description;
   }
-  if (operation === "invoke_workflow") attrs["gen_ai.workflow.name"] = name;
-  if (operation === "execute_tool") {
-    attrs["gen_ai.tool.name"] = name;
-    attrs["gen_ai.tool.type"] = options.toolType ?? "function";
-    if (options.description) attrs["gen_ai.tool.description"] = options.description;
+  if (operation === 'invoke_workflow') attrs['gen_ai.workflow.name'] = name;
+  if (operation === 'execute_tool') {
+    attrs['gen_ai.tool.name'] = name;
+    attrs['gen_ai.tool.type'] = options.toolType ?? 'function';
+    if (options.description) attrs['gen_ai.tool.description'] = options.description;
   }
   const recording = begin(runtime.handler, tracer, operation, { ...options, model }, parent);
   const { span } = recording;
   span.setAttributes(attrs);
   let ctx = recording.context ?? trace.setSpan(parent, span);
-  if (operation === "invoke_agent") ctx = withAgentName(ctx, name);
+  if (operation === 'invoke_agent') ctx = withAgentName(ctx, name);
   if (modelOp) ctx = ctx.setValue(modelCall, true);
   const collector = new ResponseCollector(span, operation, runtime.options, recording.model);
   observe(() => collector.input(adapter ? [adapter.request(first)] : args));
-  if (options.toolCallId) span.setAttribute("gen_ai.tool.call.id", options.toolCallId);
+  if (options.toolCallId) span.setAttribute('gen_ai.tool.call.id', options.toolCallId);
   return new Invocation(span, ctx, collector, recording.finish, adapter);
 }
 
@@ -241,25 +241,25 @@ export function wrap<F extends Fn>(
   } as F;
 }
 // Only require the standard method metadata we use, so wrapper callers need no decorator types.
-type MethodContext = { kind: "method"; name: string | symbol };
+type MethodContext = { kind: 'method'; name: string | symbol };
 type Wrapper = <F extends Fn>(fn: F, context?: MethodContext) => F;
 
 function decorator(operation: Operation) {
   function apply<F extends Fn>(fn: F, options: SpanOptions, ctx?: MethodContext): F {
-    if (ctx?.kind === "method" && !options.name) options = { ...options, name: String(ctx.name) };
+    if (ctx?.kind === 'method' && !options.name) options = { ...options, name: String(ctx.name) };
     return wrap(operation, fn, options);
   }
   function decorate<F extends Fn>(fn: F, context?: MethodContext): F;
   function decorate(options?: SpanOptions): Wrapper;
   function decorate(arg: Fn | SpanOptions = {}, ctx?: MethodContext) {
-    if (typeof arg === "function") return apply(arg, {}, ctx);
+    if (typeof arg === 'function') return apply(arg, {}, ctx);
     return <F extends Fn>(fn: F, context?: MethodContext) => apply(fn, arg, context);
   }
   return decorate;
 }
-export const agent = decorator("invoke_agent");
-export const llm = decorator("chat");
-export const embedding = decorator("embeddings");
-export const tool = decorator("execute_tool");
-export const chain = decorator("invoke_workflow");
-export const task = decorator("task");
+export const agent = decorator('invoke_agent');
+export const llm = decorator('chat');
+export const embedding = decorator('embeddings');
+export const tool = decorator('execute_tool');
+export const chain = decorator('invoke_workflow');
+export const task = decorator('task');

@@ -6,17 +6,17 @@
 // an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the
 // specific language governing permissions and limitations under the License.
 
-import { wrap, type Adapter } from "../wrappers";
-import { anthropic, gemini } from "./providers";
+import { wrap, type Adapter } from '../wrappers';
+import { anthropic, gemini } from './providers';
 type Resource = { create: (...args: any[]) => any };
 type Client = { chat: { completions: Resource }; embeddings: Resource };
 
-const patched = new WeakSet<Resource["create"]>();
-function instrument(provider: string, methods: [object, string, "chat" | "embeddings"][], adapter?: Adapter) {
+const patched = new WeakSet<Resource['create']>();
+function instrument(provider: string, methods: [object, string, 'chat' | 'embeddings'][], adapter?: Adapter) {
   const restore: Array<() => void> = [];
-  function patch(target: object, key: string, operation: "chat" | "embeddings") {
+  function patch(target: object, key: string, operation: 'chat' | 'embeddings') {
     const original = Reflect.get(target, key);
-    if (typeof original !== "function") throw new TypeError("Missing client method " + key);
+    if (typeof original !== 'function') throw new TypeError('Missing client method ' + key);
     if (patched.has(original)) return;
     const descriptor = Object.getOwnPropertyDescriptor(target, key);
     const wrapped = wrap(operation, original, { provider }, true, adapter);
@@ -48,13 +48,13 @@ function instrument(provider: string, methods: [object, string, "chat" | "embedd
 // For ESM or a separate copy of openai, instrument just this client instance.
 export function instrumentOpenAI(client: Client) {
   const completions = client.chat.completions;
-  const methods: [object, string, "chat" | "embeddings"][] = [
-    [completions, "create", "chat"],
-    [client.embeddings, "create", "embeddings"],
+  const methods: [object, string, 'chat' | 'embeddings'][] = [
+    [completions, 'create', 'chat'],
+    [client.embeddings, 'create', 'embeddings'],
   ];
   // parse returns its own APIPromise, bypassing the nested create promise.
-  if (typeof Reflect.get(completions, "parse") === "function") methods.push([completions, "parse", "chat"]);
-  return instrument("openai", methods);
+  if (typeof Reflect.get(completions, 'parse') === 'function') methods.push([completions, 'parse', 'chat']);
+  return instrument('openai', methods);
 }
 
 export function instrumentAnthropic(client: {
@@ -63,16 +63,16 @@ export function instrumentAnthropic(client: {
 }) {
   // Current Anthropic clients create native GenAI spans by default.
   if (client.openTelemetry?.traces?.enabled) return () => {};
-  return instrument("anthropic", [[client.messages, "create", "chat"]], anthropic);
+  return instrument('anthropic', [[client.messages, 'create', 'chat']], anthropic);
 }
 export function instrumentGemini(client: {
   models: { generateContent: Function; generateContentStream: Function };
 }) {
   return instrument(
-    "gcp.gemini",
+    'gcp.gemini',
     [
-      [client.models, "generateContent", "chat"],
-      [client.models, "generateContentStream", "chat"],
+      [client.models, 'generateContent', 'chat'],
+      [client.models, 'generateContentStream', 'chat'],
     ],
     gemini,
   );
@@ -80,10 +80,10 @@ export function instrumentGemini(client: {
 
 /** @internal */
 export function installOpenAI(cleanup: Array<() => void>) {
-  if (process.env.OTEL_NODE_DISABLED_INSTRUMENTATIONS?.split(",").some((name) => name.trim() === "openai"))
+  if (process.env.OTEL_NODE_DISABLED_INSTRUMENTATIONS?.split(',').some((name) => name.trim() === 'openai'))
     return false;
   try {
-    const { OpenAI } = require("openai");
+    const { OpenAI } = require('openai');
     cleanup.push(
       instrumentOpenAI({
         chat: { completions: OpenAI.Chat.Completions.prototype },

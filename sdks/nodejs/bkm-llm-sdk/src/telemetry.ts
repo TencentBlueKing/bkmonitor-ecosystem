@@ -6,7 +6,7 @@
 // an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the
 // specific language governing permissions and limitations under the License.
 
-import { type Context, type Span, type Tracer, SpanStatusCode } from "@opentelemetry/api";
+import { type Context, type Span, type Tracer, SpanStatusCode } from '@opentelemetry/api';
 import {
   ExtendedTelemetryHandler,
   createLLMInvocation,
@@ -14,11 +14,11 @@ import {
   createExecuteToolInvocation,
   createInvokeAgentInvocation,
   type LLMInvocation,
-} from "@loongsuite/opentelemetry-util-genai";
-import type { SpanOptions } from "./wrappers";
+} from '@loongsuite/opentelemetry-util-genai';
+import type { SpanOptions } from './wrappers';
 
 /** @internal */
-export type Operation = "chat" | "embeddings" | "execute_tool" | "invoke_agent" | "invoke_workflow" | "task";
+export type Operation = 'chat' | 'embeddings' | 'execute_tool' | 'invoke_agent' | 'invoke_workflow' | 'task';
 type Recording = {
   span: Span;
   context?: Context | null;
@@ -42,7 +42,7 @@ export function begin(
     stop: (value: T) => unknown,
     fail: (value: T, error: { type: string; message: string }) => unknown,
   ): Recording {
-    if (!inv.span) throw new Error("Missing LoongSuite span");
+    if (!inv.span) throw new Error('Missing LoongSuite span');
     return {
       span: inv.span,
       context: inv.contextToken,
@@ -53,38 +53,38 @@ export function begin(
     };
   }
   switch (operation) {
-    case "chat": {
+    case 'chat': {
       const inv = handler.startLlm(createLLMInvocation({ requestModel: model, provider }), parent);
       return { ...recording(inv, handler.stopLlm, handler.failLlm), model: inv };
     }
-    case "embeddings": {
-      const inv = handler.startEmbedding(createEmbeddingInvocation(model ?? "", { provider }), parent);
+    case 'embeddings': {
+      const inv = handler.startEmbedding(createEmbeddingInvocation(model ?? '', { provider }), parent);
       return { ...recording(inv, handler.stopEmbedding, handler.failEmbedding), model: inv };
     }
-    case "execute_tool": {
+    case 'execute_tool': {
       const inv = handler.startExecuteTool(
         createExecuteToolInvocation(name, {
-          toolType: options.toolType ?? "function",
+          toolType: options.toolType ?? 'function',
           toolCallId: options.toolCallId,
         }),
         parent,
       );
       return recording(inv, handler.stopExecuteTool, handler.failExecuteTool);
     }
-    case "invoke_agent": {
+    case 'invoke_agent': {
       const inv = handler.startInvokeAgent(
-        createInvokeAgentInvocation(provider ?? "", { agentName: name, agentId: options.agentId }),
+        createInvokeAgentInvocation(provider ?? '', { agentName: name, agentId: options.agentId }),
         parent,
       );
       return recording(inv, handler.stopInvokeAgent, handler.failInvokeAgent);
     }
     default: {
-      const span = tracer.startSpan(operation + " " + name, {}, parent);
+      const span = tracer.startSpan(operation + ' ' + name, {}, parent);
       return {
         span,
         finish(type) {
           if (type) {
-            span.setAttribute("error.type", type);
+            span.setAttribute('error.type', type);
             span.setStatus({ code: SpanStatusCode.ERROR });
           }
           span.end();

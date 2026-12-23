@@ -6,9 +6,9 @@
 // an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the
 // specific language governing permissions and limitations under the License.
 
-import { runtime } from "../context";
-import { observe } from "../messages";
-import { AgentRun, blocks } from "./events";
+import { runtime } from '../context';
+import { observe } from '../messages';
+import { AgentRun, blocks } from './events';
 
 type Event = {
   callId: string;
@@ -38,11 +38,11 @@ type Event = {
 function inputMessages(messages: unknown) {
   if (!Array.isArray(messages)) return messages;
   return messages.map((msg) => {
-    if (!Array.isArray(msg?.content) || !["assistant", "tool"].includes(msg.role)) return msg;
-    const content: NonNullable<Event["content"]> = msg.content;
+    if (!Array.isArray(msg?.content) || !['assistant', 'tool'].includes(msg.role)) return msg;
+    const content: NonNullable<Event['content']> = msg.content;
     const parts = content.flatMap((part) => {
       const output = part.output;
-      if (part.type === "tool-result" && output && typeof output === "object" && "value" in output)
+      if (part.type === 'tool-result' && output && typeof output === 'object' && 'value' in output)
         return blocks([{ ...part, output: output.value }]);
       const converted = blocks([part]);
       return converted.length ? converted : [part];
@@ -53,9 +53,9 @@ function inputMessages(messages: unknown) {
 
 // AI SDK's telemetry dispatcher provides a stable callId across multiple model
 // invocations. Use per-call usage, never the accumulated onEnd totalUsage.
-export function aiSdkTelemetry(name = "ai-sdk") {
+export function aiSdkTelemetry(name = 'ai-sdk') {
   const runs = new Map<string, AgentRun>();
-  function finish(event: Pick<Event, "callId" | "text" | "recordOutputs">, error?: string) {
+  function finish(event: Pick<Event, 'callId' | 'text' | 'recordOutputs'>, error?: string) {
     const run = runs.get(event.callId);
     runs.delete(event.callId);
     run?.end(event.recordOutputs === false ? undefined : event.text, error);
@@ -63,12 +63,12 @@ export function aiSdkTelemetry(name = "ai-sdk") {
   return {
     onStart(e: Event) {
       observe(() => {
-        if (!runtime.tracer || !["ai.generateText", "ai.streamText"].includes(e.operationId ?? "")) return;
+        if (!runtime.tracer || !['ai.generateText', 'ai.streamText'].includes(e.operationId ?? '')) return;
         const input =
           e.recordInputs === false || runtime.options.captureContent === false
             ? undefined
             : inputMessages(e.messages);
-        runs.set(e.callId, new AgentRun(e.functionId ?? name, input, e.operationId === "ai.streamText"));
+        runs.set(e.callId, new AgentRun(e.functionId ?? name, input, e.operationId === 'ai.streamText'));
       });
     },
     onLanguageModelCallStart(e: Event) {
@@ -94,10 +94,10 @@ export function aiSdkTelemetry(name = "ai-sdk") {
               cache_creation_input_tokens: u?.inputTokenDetails?.cacheWriteTokens,
               completion_tokens_details: { reasoning_tokens: u?.outputTokenDetails?.reasoningTokens },
             },
-            finishReason: e.finishReason === "tool-calls" ? "tool_call" : e.finishReason,
+            finishReason: e.finishReason === 'tool-calls' ? 'tool_call' : e.finishReason,
             parts: e.recordOutputs === false ? [] : blocks(e.content),
           },
-          e.finishReason === "error" ? "model_error" : undefined,
+          e.finishReason === 'error' ? 'model_error' : undefined,
           e.performance?.timeToFirstOutputMs,
         ),
       );
@@ -114,20 +114,20 @@ export function aiSdkTelemetry(name = "ai-sdk") {
       observe(() => {
         if (!e.toolCall) return;
         const output = e.recordOutputs === false ? undefined : e.toolOutput?.output;
-        runs.get(e.callId)?.toolEnd(e.toolCall.toolCallId, output, e.toolOutput?.type === "tool-error");
+        runs.get(e.callId)?.toolEnd(e.toolCall.toolCallId, output, e.toolOutput?.type === 'tool-error');
       });
     },
-    onEnd(e: Pick<Event, "callId" | "text" | "recordOutputs">) {
+    onEnd(e: Pick<Event, 'callId' | 'text' | 'recordOutputs'>) {
       observe(() => finish(e));
     },
     onError(e: unknown) {
       observe(() => {
-        if (e && typeof e === "object" && "callId" in e && typeof e.callId === "string")
-          finish({ callId: e.callId }, "generation_error");
+        if (e && typeof e === 'object' && 'callId' in e && typeof e.callId === 'string')
+          finish({ callId: e.callId }, 'generation_error');
       });
     },
-    onAbort(e: Pick<Event, "callId">) {
-      observe(() => finish(e, "aborted"));
+    onAbort(e: Pick<Event, 'callId'>) {
+      observe(() => finish(e, 'aborted'));
     },
   };
 }

@@ -34,7 +34,13 @@
     "node": ">=20.6"
   },
   "prettier": {
-    "printWidth": 110
+    "printWidth": 110,
+    "overrides": [
+      {
+        "files": "src/**/*.ts",
+        "options": { "singleQuote": true }
+      }
+    ]
   },
   "scripts": {
     "build": "tsc",
