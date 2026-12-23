@@ -191,7 +191,18 @@ export function langChainCallbacks(name = "langchain") {
       });
     },
     handleToolEnd(output: unknown, id: string) {
-      observe(() => end(id, output));
+      let result: unknown;
+      observe(() => {
+        const msg = output as Message | null;
+        const type =
+          typeof msg?.getType === "function"
+            ? msg.getType()
+            : typeof msg?._getType === "function"
+              ? msg._getType()
+              : undefined;
+        result = type === "tool" ? msg?.content : output;
+      });
+      observe(() => end(id, result));
     },
     handleToolError(error: unknown, id: string) {
       fail(error, id);

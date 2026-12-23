@@ -47,10 +47,14 @@ function instrument(provider: string, methods: [object, string, "chat" | "embedd
 
 // For ESM or a separate copy of openai, instrument just this client instance.
 export function instrumentOpenAI(client: Client) {
-  return instrument("openai", [
-    [client.chat.completions, "create", "chat"],
+  const completions = client.chat.completions;
+  const methods: [object, string, "chat" | "embeddings"][] = [
+    [completions, "create", "chat"],
     [client.embeddings, "create", "embeddings"],
-  ]);
+  ];
+  // parse returns its own APIPromise, bypassing the nested create promise.
+  if (typeof Reflect.get(completions, "parse") === "function") methods.push([completions, "parse", "chat"]);
+  return instrument("openai", methods);
 }
 
 export function instrumentAnthropic(client: {

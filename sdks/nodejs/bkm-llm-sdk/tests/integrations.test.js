@@ -20,6 +20,7 @@ test("Pi Agent Core associates parallel tool calls and separates usage across tu
   const agent = new Agent({
     sessionId: "pi-session",
     initialState: {
+      systemPrompt: "be helpful",
       tools: [
         {
           name: "lookup",
@@ -52,13 +53,25 @@ test("Pi Agent Core associates parallel tool calls and separates usage across tu
       return s;
     },
   });
+  const original = agent.streamFunction;
   const detach = sdk.instrumentPi(agent);
   assert.equal(sdk.instrumentPi(agent), detach);
   await sdk.traceContext({ userId: "alice" }, () => agent.prompt("hello"));
+  await agent.prompt("follow up");
   detach();
+  assert.equal(agent.streamFunction, original);
   await agent.prompt("not recorded");
   await sdk.forceFlush();
-  assert.equal(spans.length, 5);
+  assert.equal(spans.length, 7);
+  const [followUp, secondRoot] = spans.splice(5);
+  assert.match(followUp.attributes["gen_ai.system_instructions"], /be helpful/);
+  const inputs = JSON.parse(followUp.attributes["gen_ai.input.messages"]);
+  assert.deepEqual(
+    inputs.map((m) => m.role),
+    ["user", "assistant", "tool", "tool", "assistant", "user"],
+  );
+  assert.equal(inputs.at(-1).parts[0].content, "follow up");
+  assert.deepEqual(JSON.parse(secondRoot.attributes["gen_ai.input.messages"]), inputs.slice(-1));
   const root = spans.find((s) => op(s) === "invoke_agent");
   assert.match(root.attributes["gen_ai.output.messages"], /answer/);
   for (const s of spans) {
@@ -141,6 +154,72 @@ test("LangGraph and LangChain share callback ancestry", async (t) => {
   assert.equal(spans[0].parentSpanContext.spanId, spans[1].spanContext().spanId);
   assert.match(spans[0].attributes["gen_ai.output.messages"], /answer/);
 });
+test("LangChain records only the model-facing tool content", async (t) => {
+  const { tool } = await import("@langchain/core/tools");
+  const { spans } = capture(t);
+  const weather = tool(async () => ["26°C", { debug: "private" }], {
+    name: "weather",
+    description: "weather",
+    schema: { type: "object", properties: {} },
+    responseFormat: "content_and_artifact",
+  });
+  const result = await weather.invoke(
+    { type: "tool_call", id: "call1", name: "weather", args: {} },
+    { callbacks: [sdk.langChainCallbacks()] },
+  );
+  assert.equal(result.artifact.debug, "private");
+  await sdk.forceFlush();
+  assert.equal(spans[0].attributes["gen_ai.tool.call.id"], "call1");
+  assert.equal(JSON.parse(spans[0].attributes["gen_ai.tool.call.result"]), "26°C");
+});
+
+for (const captureContent of [false, true]) {
+  test(`Anthropic Tool Runner respects captureContent=${captureContent} and length limits`, async (t) => {
+    const { Anthropic } = require("@anthropic-ai/sdk");
+    const { spans } = capture(t, { traces: { exporter: { captureContent, maxContentLength: 48 } } });
+    let calls = 0;
+    const client = new Anthropic({
+      apiKey: "fake",
+      openTelemetry: { traces: { enabled: true, contentMode: "content" } },
+      fetch: async () => {
+        const first = calls++ === 0;
+        return Response.json({
+          id: `msg${calls}`,
+          type: "message",
+          role: "assistant",
+          model: "claude",
+          usage: { input_tokens: 1, output_tokens: 1 },
+          stop_reason: first ? "tool_use" : "end_turn",
+          content: first
+            ? [{ type: "tool_use", id: "call1", name: "weather", input: {} }]
+            : [{ type: "text", text: "done" }],
+        });
+      },
+    });
+    await client.beta.messages.toolRunner({
+      model: "claude",
+      max_tokens: 100,
+      messages: [{ role: "user", content: "hello" }],
+      tools: [
+        {
+          name: "weather",
+          input_schema: { type: "object", properties: {} },
+          run: async () => "secret-tool".repeat(20),
+        },
+      ],
+    });
+    await sdk.forceFlush();
+    const attrs = spans.find((s) => s.attributes["gen_ai.tool.call.id"] === "call1").attributes;
+    const content = attrs["anthropic.tool_result.content"];
+    if (captureContent) {
+      assert.match(content, /secret-tool/);
+      assert.ok(content.length <= 48);
+    } else {
+      assert.equal(content, undefined);
+      assert.doesNotMatch(JSON.stringify(spans.map((s) => s.attributes)), /secret-tool/);
+    }
+  });
+}
 test("Anthropic and Gemini retain their native responses and report inclusive totals", async (t) => {
   const { Anthropic } = require("@anthropic-ai/sdk");
   const { GoogleGenAI } = require("@google/genai");
@@ -246,6 +325,14 @@ test("AI SDK tool results correlate by id and totals are not accumulated twice",
   assert.deepEqual(spans.map(op), ["chat", "execute_tool", "chat", "invoke_agent"]);
   assert.equal(spans[1].attributes["gen_ai.tool.call.id"], "call1");
   assert.equal(spans[1].attributes["gen_ai.tool.call.result"], "42");
+  const input = JSON.parse(spans[2].attributes["gen_ai.input.messages"]);
+  assert.deepEqual(
+    input.slice(-2).flatMap((m) => m.parts),
+    [
+      { type: "tool_call", id: "call1", name: "weather", arguments: {} },
+      { type: "tool_call_response", id: "call1", response: 42 },
+    ],
+  );
   assert.equal(spans[2].attributes["gen_ai.usage.input_tokens"], 2);
 });
 

@@ -201,7 +201,10 @@ test("OpenAI client preserves lazy responses and tracks chat, SSE and embeddings
       return Response.json(
         body.input
           ? { data: [], usage: { prompt_tokens: 4 } }
-          : { choices: [{ message: { content: "hello" } }] },
+          : {
+              choices: [{ message: { content: "hello" } }],
+              usage: { prompt_tokens: 100, completion_tokens: 20 },
+            },
       );
     },
   });
@@ -219,8 +222,14 @@ test("OpenAI client preserves lazy responses and tracks chat, SSE and embeddings
   for (const branch of split.tee()) {
     for await (const part of branch) assert.equal(part.choices[0].delta.content, "chunk");
   }
+  const parsed = await client.chat.completions.parse(params);
+  assert.equal(parsed.choices[0].message.content, "hello");
   await sdk.forceFlush();
-  assert.equal(spans.length, 6);
+  assert.equal(spans.length, 7);
+  for (const i of [0, 6]) {
+    assert.equal(spans[i].attributes["gen_ai.usage.input_tokens"], 100);
+    assert.equal(spans[i].attributes["gen_ai.usage.output_tokens"], 20);
+  }
   for (const i of [2, 4, 5]) {
     assert.equal(JSON.parse(spans[i].attributes["gen_ai.output.messages"])[0].parts[0].content, "chunk");
   }
@@ -232,7 +241,11 @@ test("OpenAI client preserves lazy responses and tracks chat, SSE and embeddings
       value.count,
       value.sum,
     ]),
-    [["embeddings", "input", 1, 4]],
+    [
+      ["chat", "input", 2, 200],
+      ["chat", "output", 2, 40],
+      ["embeddings", "input", 1, 4],
+    ],
   );
 });
 test("all three OTLP signals use explicit headers and the same endpoint prefix", async (t) => {
@@ -403,7 +416,7 @@ test("normalization truncates nested tool arguments and drops oldest messages in
   assert.ok(parsedNested[0].parts[0].arguments.sql.startsWith("SELECT"));
 
   const multiTurn = JSON.stringify(
-    Array.from({ length: 10 }, (_, i) => ({
+    Array.from({ length: 1000 }, (_, i) => ({
       role: "user",
       parts: [{ type: "text", content: `turn-${i}-payload` }],
     })),
@@ -412,8 +425,8 @@ test("normalization truncates nested tool arguments and drops oldest messages in
   assert.ok(b["gen_ai.input.messages"]);
   assert.ok(b["gen_ai.input.messages"].length <= 160);
   const parsedTurns = JSON.parse(b["gen_ai.input.messages"]);
-  assert.ok(parsedTurns.length >= 1 && parsedTurns.length < 10);
-  assert.match(parsedTurns.at(-1).parts[0].content, /^turn-9/);
+  assert.equal(parsedTurns.length, 2);
+  assert.match(parsedTurns.at(-1).parts[0].content, /^turn-999/);
 });
 
 test("BkGenAiSpanExporter fails open per span and keeps shadowed properties enumerable", () => {

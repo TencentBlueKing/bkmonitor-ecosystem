@@ -21,6 +21,14 @@ type PiMessage = {
   toolCallId?: string;
   usage?: { input: number; output: number; cacheRead: number; cacheWrite: number; reasoning?: number };
 };
+function inputMessage(msg: PiMessage) {
+  const parts =
+    typeof msg.content === "string" ? [{ type: "text", content: msg.content }] : blocks(msg.content);
+  return msg.role === "toolResult"
+    ? { role: "tool", tool_call_id: msg.toolCallId, content: parts }
+    : { role: msg.role, parts };
+}
+
 type Event = {
   type: string;
   message?: PiMessage;
@@ -34,6 +42,7 @@ type Event = {
 };
 type Listener = (event: { type: string }) => void;
 type Agent = {
+  streamFunction?: (...args: any[]) => any;
   subscribe: (listener: Listener) => () => void;
   sessionId?: string;
   state?: { model?: { id: string; provider: string } };
@@ -60,14 +69,16 @@ export function instrumentPi(pi: Agent | Extension, name = "pi"): () => void {
   const existing = subscriptions.get(pi);
   if (existing) return existing;
   let run: AgentRun | undefined;
-  let history: unknown[] = [];
+  // Extensions expose only incremental events. Agent Core supplies the transformed request directly.
+  const stream = "subscribe" in pi ? pi.streamFunction : undefined;
+  const history: unknown[] | undefined = stream ? undefined : [];
   let result: unknown;
   let failure: string | undefined;
   let active = true;
   function finish(error?: string) {
     run?.end(error ? undefined : result, error ?? failure);
     run = undefined;
-    history = [];
+    if (history) history.length = 0;
     result = undefined;
     failure = undefined;
   }
@@ -90,7 +101,7 @@ export function instrumentPi(pi: Agent | Extension, name = "pi"): () => void {
       case "message_start":
         if (msg?.role === "assistant") {
           if (!run.model) run.modelStart(msg.model, msg.provider);
-          run.model?.input({ messages: history });
+          if (capture && history) run.model?.input({ messages: history });
         }
         break;
       case "message_update": {
@@ -101,20 +112,13 @@ export function instrumentPi(pi: Agent | Extension, name = "pi"): () => void {
       }
       case "message_end": {
         if (!msg) break;
-        const parts = !capture
-          ? []
-          : typeof msg.content === "string"
-            ? [{ type: "text", content: msg.content }]
-            : blocks(msg.content);
-        if (capture) {
-          const entry =
-            msg.role === "toolResult"
-              ? { role: "tool", tool_call_id: msg.toolCallId, content: parts }
-              : { role: msg.role, parts };
-          history.push(entry);
+        const entry = capture ? inputMessage(msg) : undefined;
+        if (entry) {
+          history?.push(entry);
           if (msg.role === "user") run.root?.input([entry]);
         }
         if (msg.role !== "assistant") break;
+        const parts = entry?.parts ?? [];
         const u = msg.usage;
         // Pi reports uncached input separately. Reasoning is already part of output.
         const usage = u && {
@@ -151,8 +155,21 @@ export function instrumentPi(pi: Agent | Extension, name = "pi"): () => void {
   }
   const listen = (event: { type: string }, ctx?: ExtensionContext) => observe(() => handle(event, ctx));
   const subscriptionsToRemove: (() => void)[] = [];
-  if ("subscribe" in pi) subscriptionsToRemove.push(pi.subscribe((event) => listen(event)));
-  else
+  if ("subscribe" in pi) {
+    subscriptionsToRemove.push(pi.subscribe((event) => listen(event)));
+    if (stream) {
+      const wrapped = function (this: unknown, ...args: Parameters<typeof stream>) {
+        if (active && run?.model && runtime.options.captureContent !== false) {
+          observe(() => run?.model?.input({ messages: args[1].messages.map(inputMessage) }));
+        }
+        return stream.apply(this, args);
+      };
+      pi.streamFunction = wrapped;
+      subscriptionsToRemove.push(() => {
+        if (pi.streamFunction === wrapped) pi.streamFunction = stream;
+      });
+    }
+  } else
     for (const type of eventTypes) {
       const remove = pi.on(type, listen);
       if (typeof remove === "function") subscriptionsToRemove.push(remove);

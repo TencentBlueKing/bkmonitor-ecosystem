@@ -39,6 +39,7 @@ const messageKeys = new Set([
 ]);
 const contentKeys = new Set([
   ...messageKeys,
+  "anthropic.tool_result.content",
   "gen_ai.tool.call.arguments",
   "gen_ai.tool.call.result",
   "gen_ai.tool.definitions",
@@ -114,12 +115,18 @@ function truncateMessages(list: unknown[], limit: number): string | undefined {
       ),
     );
   };
-  for (let start = 0; start < list.length; start++) {
-    const subset = list.slice(start);
-    const fitted = fitBudget(limit, (budget) => render(subset, budget));
-    if (fitted !== undefined) return fitted;
+  // Count the array brackets once and one separator per additional message.
+  let size = 2;
+  let start = list.length;
+  while (start > 0) {
+    const shell = render([list[start - 1]], 0);
+    size += shell.length - 2 + (start < list.length ? 1 : 0);
+    if (size > limit) break;
+    start--;
   }
-  return undefined;
+  if (start === list.length) return undefined;
+  const kept = list.slice(start);
+  return fitBudget(limit, (budget) => render(kept, budget));
 }
 
 // Keep the message envelope intact. Budget the serialized value, including JSON escapes.

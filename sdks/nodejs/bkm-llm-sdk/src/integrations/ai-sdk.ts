@@ -35,6 +35,22 @@ type Event = {
   toolOutput?: { type: string; output?: unknown };
 };
 
+function inputMessages(messages: unknown) {
+  if (!Array.isArray(messages)) return messages;
+  return messages.map((msg) => {
+    if (!Array.isArray(msg?.content) || !["assistant", "tool"].includes(msg.role)) return msg;
+    const content: NonNullable<Event["content"]> = msg.content;
+    const parts = content.flatMap((part) => {
+      const output = part.output;
+      if (part.type === "tool-result" && output && typeof output === "object" && "value" in output)
+        return blocks([{ ...part, output: output.value }]);
+      const converted = blocks([part]);
+      return converted.length ? converted : [part];
+    });
+    return { role: msg.role, parts };
+  });
+}
+
 // AI SDK's telemetry dispatcher provides a stable callId across multiple model
 // invocations. Use per-call usage, never the accumulated onEnd totalUsage.
 export function aiSdkTelemetry(name = "ai-sdk") {
@@ -48,7 +64,10 @@ export function aiSdkTelemetry(name = "ai-sdk") {
     onStart(e: Event) {
       observe(() => {
         if (!runtime.tracer || !["ai.generateText", "ai.streamText"].includes(e.operationId ?? "")) return;
-        const input = e.recordInputs === false ? undefined : e.messages;
+        const input =
+          e.recordInputs === false || runtime.options.captureContent === false
+            ? undefined
+            : inputMessages(e.messages);
         runs.set(e.callId, new AgentRun(e.functionId ?? name, input, e.operationId === "ai.streamText"));
       });
     },
@@ -56,7 +75,7 @@ export function aiSdkTelemetry(name = "ai-sdk") {
       observe(() => {
         const capture = e.recordInputs !== false && runtime.options.captureContent !== false;
         const { messages, instructions } = capture ? e : {};
-        runs.get(e.callId)?.modelStart(e.modelId, e.provider, messages, instructions);
+        runs.get(e.callId)?.modelStart(e.modelId, e.provider, inputMessages(messages), instructions);
       });
     },
     onLanguageModelCallEnd(e: Event) {
