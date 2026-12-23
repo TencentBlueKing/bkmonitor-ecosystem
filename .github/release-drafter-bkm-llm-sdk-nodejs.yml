@@ -1,4 +1,4 @@
-name-template: "bkm-llm-sdk v$RESOLVED_VERSION"
+name-template: "@blueking/bkm-llm-sdk v$RESOLVED_VERSION"
 tag-template: "sdks/nodejs/bkm-llm-sdk/v$RESOLVED_VERSION"
 tag-prefix: "sdks/nodejs/bkm-llm-sdk/v"
 change-title-escapes: '\<*_&'
@@ -56,6 +56,6 @@ replacers:
     replace: ""
 
 template: |
-  ## bkm-llm-sdk v$RESOLVED_VERSION
+  ## @blueking/bkm-llm-sdk v$RESOLVED_VERSION
 
   $CHANGES

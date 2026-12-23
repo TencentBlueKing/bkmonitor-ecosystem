@@ -328,8 +328,10 @@ test("explicit client instrumentation is reversible and avoids duplicate model s
   assert.equal(spans[0].attributes["gen_ai.conversation.id"], "local");
 });
 test("public package entry, streamed agent output and string headers", async (t) => {
-  assert.throws(() => require("bkm-llm-sdk/dist/context"), { code: "ERR_PACKAGE_PATH_NOT_EXPORTED" });
-  assert.equal(require("bkm-llm-sdk").runtime, undefined);
+  assert.throws(() => require("@blueking/bkm-llm-sdk/dist/context"), {
+    code: "ERR_PACKAGE_PATH_NOT_EXPORTED",
+  });
+  assert.equal(require("@blueking/bkm-llm-sdk").runtime, undefined);
   const { spans, requests } = capture(t, {
     headers: "x-route=alpha%20beta,X-BK-Token=explicit",
     apiKey: "unused",

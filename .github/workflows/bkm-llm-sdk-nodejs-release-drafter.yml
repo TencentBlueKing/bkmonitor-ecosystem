@@ -1,4 +1,4 @@
-name: "bkm-llm-sdk (Node.js) - Release Drafter"
+name: "@blueking/bkm-llm-sdk (Node.js) - Release Drafter"
 
 on:
   push:

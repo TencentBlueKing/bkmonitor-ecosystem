@@ -1,4 +1,4 @@
-name: "bkm-llm-sdk (Node.js) - CI"
+name: "@blueking/bkm-llm-sdk (Node.js) - CI"
 
 on:
   push:
@@ -48,21 +48,21 @@ jobs:
           npm pack --pack-destination "$RUNNER_TEMP"
           cd "$(mktemp -d)"
           npm init -y
-          npm install --ignore-scripts "$RUNNER_TEMP"/bkm-llm-sdk-*.tgz
-          test -f node_modules/bkm-llm-sdk/dist/index.d.ts
+          npm install --ignore-scripts "$RUNNER_TEMP"/blueking-bkm-llm-sdk-*.tgz
+          test -f node_modules/@blueking/bkm-llm-sdk/dist/index.d.ts
           node --input-type=module <<'NODE'
           import assert from 'node:assert/strict';
           import { createRequire } from 'node:module';
-          import { init } from 'bkm-llm-sdk';
+          import { init } from '@blueking/bkm-llm-sdk';
           const require = createRequire(import.meta.url);
           assert.equal(typeof init, 'function');
-          assert.equal(require('bkm-llm-sdk').init, init);
+          assert.equal(require('@blueking/bkm-llm-sdk').init, init);
           NODE
       - uses: actions/upload-artifact@v7
         if: github.ref_type == 'tag'
         with:
           name: nodejs-llm-sdk
-          path: ${{ runner.temp }}/bkm-llm-sdk-*.tgz
+          path: ${{ runner.temp }}/blueking-bkm-llm-sdk-*.tgz
           if-no-files-found: error
           retention-days: 2
 

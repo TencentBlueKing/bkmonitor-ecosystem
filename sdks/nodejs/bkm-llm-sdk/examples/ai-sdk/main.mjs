@@ -8,7 +8,7 @@
 
 import { generateText } from "ai";
 import { openai } from "@ai-sdk/openai";
-import { aiSdkTelemetry } from "bkm-llm-sdk";
+import { aiSdkTelemetry } from "@blueking/bkm-llm-sdk";
 import { run } from "../run.mjs";
 await run("ai-sdk", async (prompt) => {
   const result = await generateText({

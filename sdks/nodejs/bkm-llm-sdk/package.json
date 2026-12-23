@@ -1,5 +1,5 @@
 {
-  "name": "bkm-llm-sdk",
+  "name": "@blueking/bkm-llm-sdk",
   "version": "0.1.0",
   "publishConfig": {
     "access": "public",
