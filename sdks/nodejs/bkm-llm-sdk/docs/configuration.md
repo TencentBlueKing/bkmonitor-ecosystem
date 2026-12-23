@@ -7,7 +7,7 @@
 以下配置关闭正文采集，保留模型、Token、工具调用 ID 和耗时。
 
 ```js
-const sdk = require("@blueking/llm-sdk");
+const sdk = require("bkm-llm-sdk");
 
 sdk.init({
   serviceName: "weather-agent",

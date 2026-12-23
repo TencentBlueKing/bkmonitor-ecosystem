@@ -7,7 +7,7 @@
 // specific language governing permissions and limitations under the License.
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { init, instrumentPi, shutdown } from "@blueking/llm-sdk";
+import { init, instrumentPi, shutdown } from "bkm-llm-sdk";
 
 export default function (pi: ExtensionAPI) {
   const { BKM_ENDPOINT: endpoint, BKM_API_KEY: apiKey } = process.env;

@@ -7,7 +7,7 @@
 // specific language governing permissions and limitations under the License.
 
 import { GoogleGenAI } from "@google/genai";
-import { instrumentGemini } from "@blueking/llm-sdk";
+import { instrumentGemini } from "bkm-llm-sdk";
 import { run } from "../run.mjs";
 await run("gemini", async (contents) => {
   const client = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });

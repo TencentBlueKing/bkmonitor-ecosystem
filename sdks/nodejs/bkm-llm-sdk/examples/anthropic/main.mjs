@@ -7,7 +7,7 @@
 // specific language governing permissions and limitations under the License.
 
 import Anthropic from "@anthropic-ai/sdk";
-import { instrumentAnthropic } from "@blueking/llm-sdk";
+import { instrumentAnthropic } from "bkm-llm-sdk";
 import { run } from "../run.mjs";
 await run("anthropic", async (question) => {
   const client = new Anthropic({ openTelemetry: { propagation: false } });

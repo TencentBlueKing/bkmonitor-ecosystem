@@ -1,4 +1,4 @@
-name: "@blueking/llm-sdk (Node.js) - Publish to npm"
+name: "bkm-llm-sdk (Node.js) - Publish to npm"
 
 on:
   push:
@@ -28,7 +28,7 @@ jobs:
           const assert = require('node:assert/strict');
           const { name, version } = require('./package.json');
           const lock = require('./package-lock.json');
-          assert.equal(name, '@blueking/llm-sdk');
+          assert.equal(name, 'bkm-llm-sdk');
           for (const entry of [lock, lock.packages['']]) {
             assert.equal(entry.name, name);
             assert.equal(entry.version, version);
@@ -60,4 +60,4 @@ jobs:
       - name: Publish the tested tarball with npm trusted publishing
         env:
           DIST_TAG: ${{ needs.version.outputs.dist-tag }}
-        run: npm publish ./blueking-llm-sdk-*.tgz --access public --provenance --ignore-scripts --tag "$DIST_TAG"
+        run: npm publish ./bkm-llm-sdk-*.tgz --access public --provenance --ignore-scripts --tag "$DIST_TAG"

@@ -1,6 +1,6 @@
 # JavaScript（LLM SDK）接入
 
-本指南介绍如何通过 `@blueking/llm-sdk` 将 Node.js LLM 与 Agent 应用的调用链、指标和日志上报到蓝鲸应用性能监控（APM）。
+本指南介绍如何通过 `bkm-llm-sdk` 将 Node.js LLM 与 Agent 应用的调用链、指标和日志上报到蓝鲸应用性能监控（APM）。
 
 ## 1. 前置准备
 
@@ -24,7 +24,7 @@ cd bkmonitor-ecosystem/sdks/nodejs/bkm-llm-sdk
 ```
 
 - *[1] Git 与源码构建仅用于获取和运行示例，便于本地验证。*
-- *[2] 业务服务接入不依赖示例目录，直接安装 `@blueking/llm-sdk` 并在应用入口初始化即可。*
+- *[2] 业务服务接入不依赖示例目录，直接安装 `bkm-llm-sdk` 并在应用入口初始化即可。*
 
 ## 2. 快速接入
 
@@ -44,7 +44,7 @@ cd bkmonitor-ecosystem/sdks/nodejs/bkm-llm-sdk
 
 ### 2.2 安装 SDK
 
-SDK 要求 Node.js `20.6+`（部分第三方框架如 Pi 1.x、AI SDK 7.x、Google Gen AI 3.x 需 `22+`），按所用产品安装 `@blueking/llm-sdk` 及对应 npm 依赖：
+SDK 要求 Node.js `20.6+`（部分第三方框架如 Pi 1.x、AI SDK 7.x、Google Gen AI 3.x 需 `22+`），按所用产品安装 `bkm-llm-sdk` 及对应 npm 依赖：
 
 | 产品 | 额外依赖 | 完整示例 |
 | --- | --- | --- |
@@ -61,7 +61,7 @@ SDK 要求 Node.js `20.6+`（部分第三方框架如 Pi 1.x、AI SDK 7.x、Goog
 通过 `npm` 安装（以 OpenAI 为例，按需替换为上表对应依赖）：
 
 ```shell
-npm install @blueking/llm-sdk openai
+npm install bkm-llm-sdk openai
 ```
 
 ### 2.3 初始化
@@ -75,7 +75,7 @@ npm install @blueking/llm-sdk openai
 | `apiKey` | 是 | `"xxx"` | 蓝鲸 APM 应用 Token。 |
 
 ```javascript
-const sdk = require("@blueking/llm-sdk");
+const sdk = require("bkm-llm-sdk");
 
 sdk.init({
   serviceName: "helloworld",
@@ -95,7 +95,7 @@ const client = new OpenAI();
 在请求入口包裹 `traceContext()`，可将多轮对话按会话聚合，并向下游 Span 透传用户 ID 与自定义业务标签：
 
 ```javascript
-const sdk = require("@blueking/llm-sdk");
+const sdk = require("bkm-llm-sdk");
 
 async function ask(question, sessionId, userId) {
   return sdk.traceContext(
@@ -136,7 +136,7 @@ async function ask(question, sessionId, userId) {
 用于 Agent 入口函数，记录会话输入输出并自动向下传递 `sessionId` 与 `userId`：
 
 ```javascript
-const { agent } = require("@blueking/llm-sdk");
+const { agent } = require("bkm-llm-sdk");
 
 const runAgent = agent({ name: "weather_assistant", sessionId: "sess-1", userId: "alice" })(
   (query) => callModel({ messages: [{ role: "user", content: query }] }),
@@ -148,7 +148,7 @@ const runAgent = agent({ name: "weather_assistant", sessionId: "sess-1", userId:
 支持 OpenAI 兼容响应对象与流式异步生成器，自动提取消息、推理过程、工具调用、`usage` 用量以及流式首包耗时（TTFT）：
 
 ```javascript
-const { llm } = require("@blueking/llm-sdk");
+const { llm } = require("bkm-llm-sdk");
 
 const options = { model: "gpt-4o-mini", provider: "openai" };
 
@@ -174,7 +174,7 @@ const streamModel = llm(options)(async function* ({ messages }) {
 用于供模型调用的工具函数，自动记录工具入参、返回值及 `toolCallId` 关联：
 
 ```javascript
-const { tool } = require("@blueking/llm-sdk");
+const { tool } = require("bkm-llm-sdk");
 
 const getWeather = tool(function getWeather({ city, toolCallId }) {
   return { city, temperature: "26°C" };
@@ -186,7 +186,7 @@ const getWeather = tool(function getWeather({ city, toolCallId }) {
 当入参或出参为非标准格式，或需要补充自定义标签与会话、用户标识时，在函数内调用 `annotate()`：
 
 ```javascript
-const { agent, annotate } = require("@blueking/llm-sdk");
+const { agent, annotate } = require("bkm-llm-sdk");
 
 const handleRequest = agent({ name: "custom_agent" })((raw) => {
   const result = raw.toUpperCase();
@@ -236,5 +236,5 @@ node --env-file=.env.local decorators/main.mjs
 ## 5. 了解更多
 
 * <a href="https://github.com/TencentBlueKing/bkmonitor-ecosystem" target="_blank">各语言、框架接入代码样例</a>
-* <a href="https://github.com/TencentBlueKing/bkmonitor-ecosystem/tree/master/sdks/nodejs/bkm-llm-sdk/docs/configuration.md" target="_blank">@blueking/llm-sdk 扩展配置</a>：`init()` 分组参数、异步与流式会话透传、全部包装器说明及运行注意事项。
+* <a href="https://github.com/TencentBlueKing/bkmonitor-ecosystem/tree/master/sdks/nodejs/bkm-llm-sdk/docs/configuration.md" target="_blank">bkm-llm-sdk 扩展配置</a>：`init()` 分组参数、异步与流式会话透传、全部包装器说明及运行注意事项。
 * <a href="https://github.com/TencentBlueKing/bkmonitor-ecosystem/blob/master/docs/open/common/ai/agent-llm.md" target="_blank">Agent 与 LLM 通用接入及核心字段</a>：蓝鲸 APM OpenTelemetry GenAI 协议字段参考。

@@ -6,7 +6,7 @@
 // an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the
 // specific language governing permissions and limitations under the License.
 
-import { init, traceContext, shutdown } from "@blueking/llm-sdk";
+import { init, traceContext, shutdown } from "bkm-llm-sdk";
 
 export async function run(name, fn) {
   const { BKM_ENDPOINT: endpoint, BKM_API_KEY: apiKey } = process.env;

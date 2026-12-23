@@ -8,7 +8,7 @@
 
 import { ChatOpenAI } from "@langchain/openai";
 import { StateGraph, MessagesAnnotation, START, END } from "@langchain/langgraph";
-import { langChainCallbacks } from "@blueking/llm-sdk";
+import { langChainCallbacks } from "bkm-llm-sdk";
 import { run } from "../run.mjs";
 await run("langgraph", async (question) => {
   const model = new ChatOpenAI({ model: process.env.LLM_MODEL || "gpt-4o-mini" });

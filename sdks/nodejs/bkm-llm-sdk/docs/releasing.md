@@ -1,6 +1,6 @@
-# 发布 @blueking/llm-sdk
+# 发布 bkm-llm-sdk
 
-npm 包名为 `@blueking/llm-sdk`，源码目录保留为 `sdks/nodejs/bkm-llm-sdk`。以下操作从该目录执行。
+npm 包名为 `bkm-llm-sdk`，源码目录保留为 `sdks/nodejs/bkm-llm-sdk`。以下操作从该目录执行。
 
 ## 1. 配置 npm 发布权限
 
@@ -13,7 +13,7 @@ npm 包名为 `@blueking/llm-sdk`，源码目录保留为 `sdks/nodejs/bkm-llm-s
 | Workflow filename | `bkm-llm-sdk-nodejs-release.yml` |
 | Environment | 留空 |
 
-若首次发布时尚无包设置入口，由有权限的 `@blueking` 成员先按 [npm 公开包发布指南](https://docs.npmjs.com/creating-and-publishing-scoped-public-packages/) 发布一个预发布版本，例如 `0.1.0-rc.0`，指定 `--access public --tag next`。随后配置可信发布，保留 `0.1.0` 给正式版工作流。已发布的版本号不能复用。
+若首次发布时尚无包设置入口，由负责维护该包的 npm 账号先按 [npm 无作用域公开包发布指南](https://docs.npmjs.com/creating-and-publishing-unscoped-public-packages/) 发布一个预发布版本，例如 `0.1.0-rc.0`，指定 `--access public --tag next`。随后配置可信发布，保留 `0.1.0` 给正式版工作流。已发布的版本号不能复用。
 
 ## 2. 核对草稿和版本
 
@@ -35,9 +35,9 @@ npm 包名为 `@blueking/llm-sdk`，源码目录保留为 `sdks/nodejs/bkm-llm-s
 在 [发布工作流](https://github.com/TencentBlueKing/bkmonitor-ecosystem/actions/workflows/bkm-llm-sdk-nodejs-release.yml) 查看结果。发布成功后核对 npm 标签，并在空目录中验证安装。以下命令以正式版为例，验证预发布版时将 `latest` 换成 `next`。
 
 ```bash
-npm view @blueking/llm-sdk dist-tags --registry=https://registry.npmjs.org
-npm install @blueking/llm-sdk@latest --registry=https://registry.npmjs.org
-node -e 'console.log(typeof require("@blueking/llm-sdk").init)'
+npm view bkm-llm-sdk dist-tags --registry=https://registry.npmjs.org
+npm install bkm-llm-sdk@latest --registry=https://registry.npmjs.org
+node -e 'console.log(typeof require("bkm-llm-sdk").init)'
 ```
 
 最后一条命令应输出 `function`。

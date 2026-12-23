@@ -7,7 +7,7 @@
 // specific language governing permissions and limitations under the License.
 
 import { ChatOpenAI } from "@langchain/openai";
-import { agent, langChainCallbacks } from "@blueking/llm-sdk";
+import { agent, langChainCallbacks } from "bkm-llm-sdk";
 import { run } from "../run.mjs";
 await run("langchain", async (question) => {
   const model = new ChatOpenAI({ model: process.env.LLM_MODEL || "gpt-4o-mini" });

@@ -7,7 +7,7 @@
 // specific language governing permissions and limitations under the License.
 
 import OpenAI from "openai";
-import { instrumentOpenAI } from "@blueking/llm-sdk";
+import { instrumentOpenAI } from "bkm-llm-sdk";
 import { run } from "../run.mjs";
 await run("openai", async (question) => {
   const client = new OpenAI();
