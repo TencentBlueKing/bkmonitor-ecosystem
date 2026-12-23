@@ -2,7 +2,10 @@
 
 ## 1. 概述
 
-蓝盾事件记录流水线的执行过程与结果。BKCI 上报流水线和流水线 Stage 的执行事件，事件类别为 `cicd_event`，事件来源为 `BKCI`，事件域为 `CICD`。在事件检索中检索「蓝盾」关键词即可查看对应相关事件。
+蓝盾构建事件记录流水线及其各阶段、作业和步骤的执行过程与结果。
+在「事件检索」中选择「蓝盾构建事件数据」查看构建记录。
+
+排查失败步骤时，先查看 `dimensions.stepName` 确认步骤名称，再查看 `dimensions.errorMessage` 了解失败原因。
 
 ## 2. 事件字段
 
@@ -23,6 +26,8 @@
 | `dimensions.level` *[2]* | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `string` | 流水线组件层级 | `"PIPELINE"` |
 | `dimensions.pipelineId` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `string` | 流水线 ID | `"p-1a2b3c4d5e6f"` |
 | `dimensions.pipelineName` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `string` | 流水线名称 | `"daily-build"` |
+| `dimensions.stepName` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `string` | 步骤名称 | `"Build"` |
+| `dimensions.errorMessage` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `string` | 错误信息 | `""` |
 | `dimensions.projectId` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `string` | 项目 ID | `"demo-project"` |
 | `dimensions.source` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `string` | 事件来源 | `"BKCI"` |
 | `dimensions.trigger` *[3]* | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `enum` | 任务类型 | `"MANUAL"` |
@@ -36,18 +41,6 @@
 | `event.extra.reviewDuration` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `int` | 审核耗时（毫秒） | `125000` |
 | `event.extra.startTime` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `int` | 启动时间（Unix 毫秒） | `1700000000000` |
 | `event.extra.systemDuration` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `int` | 系统耗时（毫秒） | `125000` |
-| `dimensions.agent` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `string` | 请求来源 | `"BUILDER"` |
-| `dimensions.clientIp` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `string` | 客户端 IP | `"1.2.3.4"` |
-| `dimensions.env` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `string` | 环境 | `"test"` |
-| `dimensions.fullPath` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `string` | 完整路径 | `"https://github.com/xxx/yyy/zzz/xxx.log"` |
-| `dimensions.host` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `string` | 主机 | `"1.2.3.4"` |
-| `dimensions.instance` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `string` | 实例 | `"1.2.3.4"` |
-| `dimensions.repoName` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `string` | 仓库名称 | `"xxx/yyy"` |
-| `dimensions.serverIp` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `string` | 服务器 IP | `"1.2.3.4"` |
-| `dimensions.service` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `string` | 服务 | `"1.2.3.4"` |
-| `dimensions.sha256` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `string` | SHA256 | `"1234567890"` |
-| `dimensions.storage` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `string` | 存储 | `"1.2.3.4"` |
-| `dimensions.userId` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `string` | 用户 ID | `"admin"` |
 | `event.extra.bytes` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `int` | 事件大小（字节） | `1024` |
 | `event.extra.elapsed` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `int` | 事件耗时（毫秒） | `125000` |
 | `event.extra.value` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `int` | 事件值 | `1` |
@@ -56,12 +49,12 @@
 
 | 值 | 描述 |
 | --- | --- |
-| `pipeline_status_info` | 流水线执行 |
-| `pipeline_job_status_info` | 流水线 Job 执行 |
-| `pipeline_step_status_info` | 流水线 Stage 执行 |
-| `pipeline_stage_status_info` | 流水线 Stage 执行 |
+| `pipeline_status_info` | 流水线整体执行状态 |
+| `pipeline_stage_status_info` | 阶段（Stage）执行状态 |
+| `pipeline_job_status_info` | 作业（Job）或构建机（Agent）状态 |
+| `pipeline_step_status_info` | 步骤（Step）执行状态 |
 
-`event_name` 为 `pipeline_status_info` 时上报流水线整体执行状态；为 `pipeline_step_status_info` 时上报单个 Stage 的执行状态，两者字段结构一致。
+当 `event_name` 为 `pipeline_job_status_info` 时，查看 `dimensions.level` 区分事件对象。`JOB` 表示作业，`AGENT` 表示构建机。
 
 **[2] `dimensions.level`**
 
@@ -97,4 +90,11 @@
 | `QUEUE_TIMEOUT` | 排队超时 |
 | `STAGE_SUCCESS` | 阶段性完成 |
 
-按 `dimensions.projectId` + `dimensions.pipelineId` + `dimensions.buildId` 定位一次具体的构建。结合 `dimensions.status` 可筛选失败、终止或排队超时的构建，配合 `dimensions.duration` 分析执行耗时异常。
+## 3. 查看构建结果和耗时
+
+按 `dimensions.projectId`、`dimensions.pipelineId` 和 `dimensions.buildId` 定位构建。
+选择 `event_name` 为 `pipeline_status_info` 且 `dimensions.eventType` 为 `BUILD_END` 的记录。
+
+- **构建结果**：查看 `dimensions.status`，例如 `SUCCEED` 表示成功，`FAILED` 表示失败。
+- **总耗时**：查看 `event.extra.duration`，单位为毫秒。
+- **执行耗时**：查看 `event.extra.executeDuration`，单位为毫秒。
