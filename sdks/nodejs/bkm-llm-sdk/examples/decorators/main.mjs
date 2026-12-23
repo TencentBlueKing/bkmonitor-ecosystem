@@ -6,7 +6,7 @@
 // an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the
 // specific language governing permissions and limitations under the License.
 
-import { agent, annotate, llm, tool } from "bkm-llm-sdk";
+import { agent, annotate, llm, tool } from "@blueking/llm-sdk";
 import { run } from "../run.mjs";
 
 // 固定模型响应，便于在没有模型凭据时核对工具调用关联。

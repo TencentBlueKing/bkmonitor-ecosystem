@@ -1,0 +1,61 @@
+name-template: "@blueking/llm-sdk v$RESOLVED_VERSION"
+tag-template: "sdks/nodejs/bkm-llm-sdk/v$RESOLVED_VERSION"
+tag-prefix: "sdks/nodejs/bkm-llm-sdk/v"
+change-title-escapes: '\<*_&'
+category-template: "### $TITLE"
+
+categories:
+  - type: pre-include
+    when:
+      path: "sdks/nodejs/bkm-llm-sdk/**"
+  - type: pre-exclude
+    when:
+      label: skip-changelog
+  - title: "🔥 Breaking Changes"
+    when:
+      label: breaking-change
+    semver-increment: major
+    exclusive: true
+  - title: "🚀 New Features"
+    when:
+      label: feat
+    semver-increment: minor
+  - title: "🐛 Bug Fixes"
+    when:
+      label: fix
+  - title: "✨ Improvements"
+    when:
+      label: enhancement
+  - title: "📚 Documentation"
+    when:
+      label: documentation
+  - title: "🍃 Maintenance"
+    when:
+      label: maintenance
+
+autolabeler:
+  - labels: [breaking-change]
+    title: ['/^[a-z]+(\([^)]+\))?!: .*/']
+    body: ['/.*BREAKING CHANGE.*/']
+  - labels: [skip-changelog]
+    title: ['/^(docs|chore)(\([^)]+\))?: release\b.*/']
+  - labels: [feat]
+    title: ['/^feat(\([^)]+\))?!?: .*/']
+  - labels: [fix]
+    title: ['/^fix(\([^)]+\))?!?: .*/']
+  - labels: [enhancement]
+    title: ['/^(perf|refactor)(\([^)]+\))?!?: .*/']
+  - labels: [documentation]
+    title: ['/^docs(\([^)]+\))?!?: .*/']
+  - labels: [maintenance]
+    title: ['/^(chore|ci|build|style|test)(\([^)]+\))?!?: .*/']
+
+replacers:
+  - target: change-title
+    search: '/\s*--(story|bug)=\d+/g'
+    replace: ""
+
+template: |
+  ## @blueking/llm-sdk v$RESOLVED_VERSION
+
+  $CHANGES

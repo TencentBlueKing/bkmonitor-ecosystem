@@ -1,0 +1,63 @@
+name: "@blueking/llm-sdk (Node.js) - Publish to npm"
+
+on:
+  push:
+    tags:
+      - "sdks/nodejs/bkm-llm-sdk/v*"
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    if: github.repository == 'TencentBlueKing/bkmonitor-ecosystem' && !github.event.deleted
+    runs-on: ubuntu-latest
+    outputs:
+      dist-tag: ${{ steps.check.outputs.dist-tag }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Verify package name, version and release tag
+        id: check
+        working-directory: sdks/nodejs/bkm-llm-sdk
+        shell: bash
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          const assert = require('node:assert/strict');
+          const { name, version } = require('./package.json');
+          const lock = require('./package-lock.json');
+          assert.equal(name, '@blueking/llm-sdk');
+          for (const entry of [lock, lock.packages['']]) {
+            assert.equal(entry.name, name);
+            assert.equal(entry.version, version);
+          }
+          assert.equal(process.env.GITHUB_REF_NAME, 'sdks/nodejs/bkm-llm-sdk/v' + version);
+          assert.match(version, /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-(alpha|beta|rc)\.(0|[1-9]\d*))?$/);
+          const distTag = version.includes('-') ? 'next' : 'latest';
+          require('node:fs').appendFileSync(process.env.GITHUB_OUTPUT, 'dist-tag=' + distTag + '\n');
+          NODE
+
+  ci:
+    needs: version
+    uses: ./.github/workflows/bkm-llm-sdk-nodejs-ci.yml
+
+  publish:
+    needs: [version, ci]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: nodejs-llm-sdk
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Publish the tested tarball with npm trusted publishing
+        env:
+          DIST_TAG: ${{ needs.version.outputs.dist-tag }}
+        run: npm publish ./blueking-llm-sdk-*.tgz --access public --provenance --ignore-scripts --tag "$DIST_TAG"
