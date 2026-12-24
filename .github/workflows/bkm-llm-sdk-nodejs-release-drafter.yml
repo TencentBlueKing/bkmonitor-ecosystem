@@ -37,7 +37,7 @@ jobs:
       contents: write
       pull-requests: read
     steps:
-      - name: Use the package version until the first stable release
+      - name: Set the version and comparison base for the first stable release
         id: baseline
         env:
           GH_TOKEN: ${{ github.token }}
@@ -50,9 +50,12 @@ jobs:
             version="$(gh api "repos/$GITHUB_REPOSITORY/contents/sdks/nodejs/bkm-llm-sdk/package.json?ref=$GITHUB_SHA" \
               -H 'Accept: application/vnd.github.raw+json' --jq '.version | split("-")[0]')"
             echo "version=$version" >> "$GITHUB_OUTPUT"
+            # 从引入 SDK 的 PR #60 的父提交开始比较，确保首版包含 SDK 的初始变更。
+            echo "from=ad6281b4ed05f747b08e16e32bd42e7c1762fc34" >> "$GITHUB_OUTPUT"
           fi
       - uses: release-drafter/release-drafter@219950ee989b0cc9e6515de35a006bb6686309b7 # v8
         with:
           config-name: release-drafter-bkm-llm-sdk-nodejs.yml
           commitish: master
           version: ${{ steps.baseline.outputs.version }}
+          from: ${{ steps.baseline.outputs.from }}
