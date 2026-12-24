@@ -10,18 +10,18 @@ import {
   OTLPExporterBase,
   getSharedConfigurationDefaults,
   mergeOtlpSharedConfigurationWithDefaults,
-} from "@opentelemetry/otlp-exporter-base";
+} from '@opentelemetry/otlp-exporter-base';
 import {
   createOtlpHttpExportDelegate,
   getSharedConfigurationFromEnvironment,
   httpAgentFactoryFromOptions,
-} from "@opentelemetry/otlp-exporter-base/node-http";
-import type { ISerializer } from "@opentelemetry/otlp-transformer";
+} from '@opentelemetry/otlp-exporter-base/node-http';
+import type { ISerializer } from '@opentelemetry/otlp-transformer';
 import {
   ProtobufLogsSerializer,
   ProtobufMetricsSerializer,
   ProtobufTraceSerializer,
-} from "@opentelemetry/otlp-transformer";
+} from '@opentelemetry/otlp-transformer';
 
 export interface Connection {
   endpoint?: string;
@@ -30,9 +30,9 @@ export interface Connection {
 }
 
 function parseEndpointUrl(raw: string): URL {
-  const url = new URL(raw.includes("://") ? raw : "http://" + raw);
-  if (!["http:", "https:"].includes(url.protocol) || url.username || url.password)
-    throw new TypeError("Invalid OTLP endpoint");
+  const url = new URL(raw.includes('://') ? raw : 'http://' + raw);
+  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password)
+    throw new TypeError('Invalid OTLP endpoint');
   return url;
 }
 
@@ -50,29 +50,29 @@ function safeDecode(value: string): string {
 export function exporters({ endpoint, apiKey, headers }: Connection) {
   const explicitEndpoint = endpoint?.trim();
   const envBase = process.env.OTEL_EXPORTER_OTLP_ENDPOINT?.trim();
-  const base = explicitEndpoint || envBase || "http://localhost:4318";
+  const base = explicitEndpoint || envBase || 'http://localhost:4318';
   const baseUrl = parseEndpointUrl(base);
-  const basePrefix = baseUrl.pathname.replace(/\/+$/, "").replace(/\/v1\/(traces|metrics|logs)$/, "");
-  const auth = new Headers(typeof headers === "string" ? undefined : headers);
-  if (typeof headers === "string" && headers.trim()) {
-    for (const entry of headers.split(",")) {
+  const basePrefix = baseUrl.pathname.replace(/\/+$/, '').replace(/\/v1\/(traces|metrics|logs)$/, '');
+  const auth = new Headers(typeof headers === 'string' ? undefined : headers);
+  if (typeof headers === 'string' && headers.trim()) {
+    for (const entry of headers.split(',')) {
       const trimmed = entry.trim();
       if (!trimmed) continue;
-      const separator = trimmed.indexOf("=");
-      if (separator <= 0) throw new TypeError("Expected headers in key=value format");
+      const separator = trimmed.indexOf('=');
+      if (separator <= 0) throw new TypeError('Expected headers in key=value format');
       const key = trimmed.slice(0, separator).trim();
-      if (!key) throw new TypeError("Expected headers in key=value format");
+      if (!key) throw new TypeError('Expected headers in key=value format');
       auth.set(key, safeDecode(trimmed.slice(separator + 1).trim()));
     }
   }
-  if (apiKey?.trim() && !auth.has("x-bk-token")) auth.set("x-bk-token", apiKey.trim());
-  auth.set("content-type", "application/x-protobuf");
+  if (apiKey?.trim() && !auth.has('x-bk-token')) auth.set('x-bk-token', apiKey.trim());
+  auth.set('content-type', 'application/x-protobuf');
   function create<T, R>(signal: string, serializer: ISerializer<T, R>) {
     const signalEnv = explicitEndpoint
       ? undefined
       : process.env[`OTEL_EXPORTER_OTLP_${signal.toUpperCase()}_ENDPOINT`]?.trim();
     const target = signalEnv ? parseEndpointUrl(signalEnv) : new URL(baseUrl);
-    if (!signalEnv) target.pathname = basePrefix + "/v1/" + signal;
+    if (!signalEnv) target.pathname = basePrefix + '/v1/' + signal;
     return new OTLPExporterBase(
       createOtlpHttpExportDelegate(
         {
@@ -90,8 +90,8 @@ export function exporters({ endpoint, apiKey, headers }: Connection) {
     );
   }
   return {
-    traces: create("traces", ProtobufTraceSerializer),
-    metrics: create("metrics", ProtobufMetricsSerializer),
-    logs: create("logs", ProtobufLogsSerializer),
+    traces: create('traces', ProtobufTraceSerializer),
+    metrics: create('metrics', ProtobufMetricsSerializer),
+    logs: create('logs', ProtobufLogsSerializer),
   };
 }

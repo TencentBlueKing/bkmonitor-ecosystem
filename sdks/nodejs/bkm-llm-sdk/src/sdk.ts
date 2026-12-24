@@ -6,24 +6,24 @@
 // an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the
 // specific language governing permissions and limitations under the License.
 
-import { ExtendedTelemetryHandler, InvocationMetricsRecorder } from "@loongsuite/opentelemetry-util-genai";
-import { createNoopMeter, context, metrics, trace, propagation, diag } from "@opentelemetry/api";
-import { logs } from "@opentelemetry/api-logs";
-import { AsyncLocalStorageContextManager } from "@opentelemetry/context-async-hooks";
-import { CompositePropagator, W3CBaggagePropagator, W3CTraceContextPropagator } from "@opentelemetry/core";
+import { ExtendedTelemetryHandler, InvocationMetricsRecorder } from '@loongsuite/opentelemetry-util-genai';
+import { createNoopMeter, context, metrics, trace, propagation, diag } from '@opentelemetry/api';
+import { logs } from '@opentelemetry/api-logs';
+import { AsyncLocalStorageContextManager } from '@opentelemetry/context-async-hooks';
+import { CompositePropagator, W3CBaggagePropagator, W3CTraceContextPropagator } from '@opentelemetry/core';
 import {
   resourceFromAttributes,
   defaultResource,
   detectResources,
   envDetector,
-} from "@opentelemetry/resources";
-import { TracerProvider, BatchSpanProcessor } from "@opentelemetry/sdk-trace";
-import { LoggerProvider, BatchLogRecordProcessor } from "@opentelemetry/sdk-logs";
-import { MeterProvider, PeriodicExportingMetricReader } from "@opentelemetry/sdk-metrics";
-import { BkGenAiSpanExporter, type TraceExporterConfig } from "./normalizer";
-import { exporters, type Connection } from "./exporters";
-import { ContextProcessor, runtime } from "./context";
-import { installOpenAI } from "./integrations/clients";
+} from '@opentelemetry/resources';
+import { TracerProvider, BatchSpanProcessor } from '@opentelemetry/sdk-trace';
+import { LoggerProvider, BatchLogRecordProcessor } from '@opentelemetry/sdk-logs';
+import { MeterProvider, PeriodicExportingMetricReader } from '@opentelemetry/sdk-metrics';
+import { BkGenAiSpanExporter, type TraceExporterConfig } from './normalizer';
+import { exporters, type Connection } from './exporters';
+import { ContextProcessor, runtime } from './context';
+import { installOpenAI } from './integrations/clients';
 
 export interface SignalConfig {
   enabled?: boolean;
@@ -44,66 +44,66 @@ const providers: Provider[] = [];
 const cleanup: Array<() => void> = [];
 let initialized = false;
 
-const signalKeys = ["enabled"];
+const signalKeys = ['enabled'];
 const sections = {
-  traces: [...signalKeys, "exporter"],
+  traces: [...signalKeys, 'exporter'],
   logs: signalKeys,
   metrics: signalKeys,
-  instrumentations: ["openai"],
+  instrumentations: ['openai'],
 };
 const sectionNames = Object.keys(sections) as (keyof typeof sections)[];
-const initKeys = ["serviceName", "endpoint", "apiKey", "headers", "enabled", ...sectionNames];
+const initKeys = ['serviceName', 'endpoint', 'apiKey', 'headers', 'enabled', ...sectionNames];
 
 function warnUnknownKeys(section: string, obj: object | undefined, allowed: string[]) {
   if (!obj) return;
   const unknown = Object.keys(obj).filter((k) => !allowed.includes(k));
-  if (unknown.length) diag.warn(`Unknown key(s) in ${section} config ignored: ${unknown.join(", ")}`);
+  if (unknown.length) diag.warn(`Unknown key(s) in ${section} config ignored: ${unknown.join(', ')}`);
 }
 
 function enabled(value?: boolean) {
-  if (value !== undefined && typeof value !== "boolean") throw new TypeError("Expected boolean flag");
+  if (value !== undefined && typeof value !== 'boolean') throw new TypeError('Expected boolean flag');
   return value !== false;
 }
 function onExit() {
-  void shutdown().catch((error) => diag.error("SDK shutdown failed", error));
+  void shutdown().catch((error) => diag.error('SDK shutdown failed', error));
 }
 
 export function init(config: InitOptions = {}): string[] {
   if (initialized || !enabled(config.enabled)) return [];
   for (const group of [...sectionNames.map((name) => config[name]), config.traces?.exporter]) {
-    if (group !== undefined && (!group || typeof group !== "object" || Array.isArray(group)))
-      throw new TypeError("Expected configuration object");
+    if (group !== undefined && (!group || typeof group !== 'object' || Array.isArray(group)))
+      throw new TypeError('Expected configuration object');
   }
   const tracesOn = enabled(config.traces?.enabled),
     logsOn = enabled(config.logs?.enabled),
     metricsOn = enabled(config.metrics?.enabled);
   if (!tracesOn && !logsOn && !metricsOn) return [];
   for (const group of [config, config.traces]) {
-    if (group && ("captureContent" in group || "capture_content" in group))
-      throw new TypeError("Use traces.exporter.captureContent");
+    if (group && ('captureContent' in group || 'capture_content' in group))
+      throw new TypeError('Use traces.exporter.captureContent');
   }
-  warnUnknownKeys("init", config, initKeys);
+  warnUnknownKeys('init', config, initKeys);
   for (const name of sectionNames) warnUnknownKeys(name, config[name], sections[name]);
   const options = { ...config.traces?.exporter };
   for (const key of Object.keys(options)) {
-    if (!["captureContent", "maxContentLength", "maxExportBatchSize"].includes(key))
-      throw new TypeError("Unknown traces.exporter option: " + key);
+    if (!['captureContent', 'maxContentLength', 'maxExportBatchSize'].includes(key))
+      throw new TypeError('Unknown traces.exporter option: ' + key);
   }
   enabled(options.captureContent);
   const auto = enabled(config.instrumentations?.openai);
   for (const n of [options.maxContentLength, options.maxExportBatchSize]) {
     if (n !== undefined && (!Number.isSafeInteger(n) || n < 1))
-      throw new RangeError("Expected a positive integer");
+      throw new RangeError('Expected a positive integer');
   }
   const output = exporters(config);
   const env = detectResources({ detectors: [envDetector] });
   const name =
     config.serviceName?.trim() ||
-    String(env.attributes["service.name"] ?? "").trim() ||
-    "bkmonitor-llm-agent";
+    String(env.attributes['service.name'] ?? '').trim() ||
+    'bkmonitor-llm-agent';
   const resource = defaultResource()
     .merge(env)
-    .merge(resourceFromAttributes({ "service.name": name }));
+    .merge(resourceFromAttributes({ 'service.name': name }));
   const active: string[] = [];
   initialized = true;
   try {
@@ -137,13 +137,13 @@ export function init(config: InitOptions = {}): string[] {
       // OTel JS 2.x providers have immutable processor lists.
       if (owned || config.endpoint || config.apiKey || config.headers) {
         providers.push(provider);
-        runtime.tracer = provider.getTracer("bkm-llm-sdk");
+        runtime.tracer = provider.getTracer('bkm-llm-sdk');
       } else {
         void provider.shutdown();
-        runtime.tracer = trace.getTracer("bkm-llm-sdk");
+        runtime.tracer = trace.getTracer('bkm-llm-sdk');
       }
       runtime.options = options;
-      if (auto && installOpenAI(cleanup)) active.push("openai");
+      if (auto && installOpenAI(cleanup)) active.push('openai');
     }
     if (logsOn) {
       const provider = new LoggerProvider({
@@ -171,18 +171,18 @@ export function init(config: InitOptions = {}): string[] {
     }
     const tracer = runtime.tracer;
     if (tracer) {
-      const meter = metricsOn ? metrics.getMeter("bkm-llm-sdk") : createNoopMeter();
+      const meter = metricsOn ? metrics.getMeter('bkm-llm-sdk') : createNoopMeter();
       runtime.handler = new ExtendedTelemetryHandler({
         tracerProvider: { getTracer: () => tracer },
         meterProvider: { getMeter: () => meter },
       });
       if (metricsOn) runtime.embeddingMetrics = new InvocationMetricsRecorder(meter);
     }
-    process.once("beforeExit", onExit);
+    process.once('beforeExit', onExit);
     return active;
   } catch (error) {
     onExit();
-    diag.warn("Failed to initialize OTel providers (failing open)", error);
+    diag.warn('Failed to initialize OTel providers (failing open)', error);
     return [];
   }
 }
@@ -203,7 +203,7 @@ export async function forceFlush(timeoutMillis = 30000): Promise<boolean> {
   }
 }
 export async function shutdown() {
-  process.removeListener("beforeExit", onExit);
+  process.removeListener('beforeExit', onExit);
   initialized = false;
   runtime.tracer = undefined;
   runtime.handler = undefined;

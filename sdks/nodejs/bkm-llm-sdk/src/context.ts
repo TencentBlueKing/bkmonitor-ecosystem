@@ -9,7 +9,7 @@
 import type {
   ExtendedTelemetryHandler,
   InvocationMetricsRecorder,
-} from "@loongsuite/opentelemetry-util-genai";
+} from '@loongsuite/opentelemetry-util-genai';
 import {
   context,
   createContextKey,
@@ -17,9 +17,9 @@ import {
   type Attributes,
   type Context,
   type Tracer,
-} from "@opentelemetry/api";
-import { NoopSpanProcessor, type Span } from "@opentelemetry/sdk-trace";
-import { normalizeAttributes, type TraceExporterConfig } from "./normalizer";
+} from '@opentelemetry/api';
+import { NoopSpanProcessor, type Span } from '@opentelemetry/sdk-trace';
+import { normalizeAttributes, type TraceExporterConfig } from './normalizer';
 
 /** @internal */
 export const runtime: {
@@ -34,21 +34,21 @@ export interface TraceContext {
   attributes?: Attributes;
   asBaggage?: boolean;
 }
-const local = createContextKey("bkm-llm-sdk.attributes");
-const conversation = "gen_ai.conversation.id";
-const session = "gen_ai.session.id";
+const local = createContextKey('bkm-llm-sdk.attributes');
+const conversation = 'gen_ai.conversation.id';
+const session = 'gen_ai.session.id';
 
 /** @internal */
 export function identity({ sessionId, userId }: TraceContext) {
   const attrs: Record<string, string> = {};
   if (sessionId != null && String(sessionId).trim()) attrs[conversation] = String(sessionId).trim();
-  if (userId != null && String(userId).trim()) attrs["user.id"] = String(userId).trim();
+  if (userId != null && String(userId).trim()) attrs['user.id'] = String(userId).trim();
   return attrs;
 }
 
 /** @internal */
 export function withAgentName(ctx: Context, name: string) {
-  return ctx.setValue(local, { ...(ctx.getValue(local) as Attributes), "gen_ai.agent.name": name });
+  return ctx.setValue(local, { ...(ctx.getValue(local) as Attributes), 'gen_ai.agent.name': name });
 }
 
 export function traceContext<T>(options: TraceContext, fn: () => T): T {
@@ -69,7 +69,7 @@ export function contextAttributes(ctx: Context) {
   const baggage = propagation.getBaggage(ctx);
   const inherited = identity({
     sessionId: baggage?.getEntry(conversation)?.value ?? baggage?.getEntry(session)?.value,
-    userId: baggage?.getEntry("user.id")?.value,
+    userId: baggage?.getEntry('user.id')?.value,
   });
   return normalizeAttributes({ ...inherited, ...(ctx.getValue(local) as Attributes) }, runtime.options);
 }

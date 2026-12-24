@@ -6,21 +6,21 @@
 // an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the
 // specific language governing permissions and limitations under the License.
 
-import { type LLMInvocation, getLlmRequestAttributes } from "@loongsuite/opentelemetry-util-genai";
-import { trace, type Attributes, type Span } from "@opentelemetry/api";
-import { sanitizeAttributes } from "@opentelemetry/core";
-import { identity, runtime, type TraceContext } from "./context";
-import { normalizeAttributes, type TraceExporterConfig } from "./normalizer";
+import { type LLMInvocation, getLlmRequestAttributes } from '@loongsuite/opentelemetry-util-genai';
+import { trace, type Attributes, type Span } from '@opentelemetry/api';
+import { sanitizeAttributes } from '@opentelemetry/core';
+import { identity, runtime, type TraceContext } from './context';
+import { normalizeAttributes, type TraceExporterConfig } from './normalizer';
 
-export interface Annotation extends Pick<TraceContext, "sessionId" | "userId"> {
+export interface Annotation extends Pick<TraceContext, 'sessionId' | 'userId'> {
   inputData?: unknown;
   outputData?: unknown;
   tags?: Attributes;
 }
 const overriddenInputs = new WeakSet<Span>();
 const overriddenOutputs = new WeakSet<Span>();
-const input = "gen_ai.input.messages",
-  output = "gen_ai.output.messages";
+const input = 'gen_ai.input.messages',
+  output = 'gen_ai.output.messages';
 type ToolCall = { index?: number; id?: string; function?: { name?: string; arguments?: string } };
 type Message = {
   role?: string;
@@ -51,7 +51,7 @@ export type Response = {
   choices?: { index?: number; finish_reason?: string; message?: Message; delta?: Message; text?: string }[];
 };
 function parse(value?: unknown) {
-  if (typeof value !== "string" || !value) return value;
+  if (typeof value !== 'string' || !value) return value;
   try {
     return JSON.parse(value);
   } catch {
@@ -59,22 +59,22 @@ function parse(value?: unknown) {
   }
 }
 function text(value: unknown) {
-  return { type: "text", content: typeof value === "string" ? value : JSON.stringify(value) };
+  return { type: 'text', content: typeof value === 'string' ? value : JSON.stringify(value) };
 }
 function parts(msg: Message) {
   if (msg.parts) return msg.parts;
-  if (msg.role === "tool")
-    return [{ type: "tool_call_response", id: msg.tool_call_id, response: msg.content }];
+  if (msg.role === 'tool')
+    return [{ type: 'tool_call_response', id: msg.tool_call_id, response: msg.content }];
   const result: unknown[] = [];
   const reasoning = msg.reasoning_content ?? msg.reasoning;
-  if (typeof reasoning === "string" && reasoning) result.push({ type: "reasoning", content: reasoning });
+  if (typeof reasoning === 'string' && reasoning) result.push({ type: 'reasoning', content: reasoning });
   if (Array.isArray(msg.content)) {
     for (const part of msg.content)
-      result.push(part?.type === "text" ? text(part.text ?? part.content) : part);
-  } else if (msg.content != null && msg.content !== "") result.push(text(msg.content));
+      result.push(part?.type === 'text' ? text(part.text ?? part.content) : part);
+  } else if (msg.content != null && msg.content !== '') result.push(text(msg.content));
   for (const call of msg.tool_calls ?? [])
     result.push({
-      type: "tool_call",
+      type: 'tool_call',
       id: call.id,
       name: call.function?.name,
       arguments: parse(call.function?.arguments),
@@ -107,8 +107,8 @@ export function annotate(options: Annotation, span = trace.getActiveSpan()) {
   observe(() => span.setAttributes(normalizeAttributes({ ...options.tags, ...identity(options) }, policy)));
   if (policy.captureContent === false) return;
   for (const [key, data, role, overridden] of [
-    [input, options.inputData, "user", overriddenInputs],
-    [output, options.outputData, "assistant", overriddenOutputs],
+    [input, options.inputData, 'user', overriddenInputs],
+    [output, options.outputData, 'assistant', overriddenOutputs],
   ] as const) {
     if (data == null) continue;
     overridden.add(span);
@@ -119,20 +119,20 @@ export function annotate(options: Annotation, span = trace.getActiveSpan()) {
 function request(span: Span, operation: string, args: unknown[], policy: TraceExporterConfig): Attributes {
   const first = args[0] as Record<string, unknown> | undefined;
   let raw: unknown = args.length > 1 ? args : first;
-  if (operation === "execute_tool") {
+  if (operation === 'execute_tool') {
     const id = first?.toolCallId ?? first?.tool_call_id ?? first?.call_id;
-    if (typeof id === "string") span.setAttribute("gen_ai.tool.call.id", id);
+    if (typeof id === 'string') span.setAttribute('gen_ai.tool.call.id', id);
     if (policy.captureContent === false) return {};
     if (id != null && first) {
       const params = { ...first };
-      for (const key of ["toolCallId", "tool_call_id", "call_id"]) delete params[key];
+      for (const key of ['toolCallId', 'tool_call_id', 'call_id']) delete params[key];
       raw = args.length > 1 ? [params, ...args.slice(1)] : params;
     }
-    return encoded("gen_ai.tool.call.arguments", raw, policy);
+    return encoded('gen_ai.tool.call.arguments', raw, policy);
   }
-  const model = operation === "chat" || operation === "embeddings";
+  const model = operation === 'chat' || operation === 'embeddings';
   if (model && first) {
-    const number = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
+    const number = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
     span.setAttributes(
       sanitizeAttributes(
         getLlmRequestAttributes({
@@ -147,17 +147,17 @@ function request(span: Span, operation: string, args: unknown[], policy: TraceEx
         }),
       ),
     );
-    if (first.stream === true) span.setAttribute("gen_ai.request.stream", true);
+    if (first.stream === true) span.setAttribute('gen_ai.request.stream', true);
     const reasoningLevel =
-      typeof first.reasoning_effort === "string"
+      typeof first.reasoning_effort === 'string'
         ? first.reasoning_effort
-        : typeof (first.reasoning as { effort?: unknown } | undefined)?.effort === "string"
+        : typeof (first.reasoning as { effort?: unknown } | undefined)?.effort === 'string'
           ? (first.reasoning as { effort: string }).effort
           : undefined;
-    if (reasoningLevel) span.setAttribute("gen_ai.request.reasoning.level", reasoningLevel);
+    if (reasoningLevel) span.setAttribute('gen_ai.request.reasoning.level', reasoningLevel);
   }
   if (policy.captureContent === false) return {};
-  if (model || operation === "invoke_agent" || operation === "invoke_workflow") {
+  if (model || operation === 'invoke_agent' || operation === 'invoke_workflow') {
     const selected =
       first?.messages ??
       first?.input ??
@@ -168,23 +168,23 @@ function request(span: Span, operation: string, args: unknown[], policy: TraceEx
       first?.text ??
       first?.content;
     if (selected != null) raw = selected;
-    else if (model) raw = typeof first === "string" || Array.isArray(first) ? first : undefined;
+    else if (model) raw = typeof first === 'string' || Array.isArray(first) ? first : undefined;
   }
-  const list = raw == null ? [] : messages(raw, "user");
+  const list = raw == null ? [] : messages(raw, 'user');
   const instructions = first?.system ?? first?.system_prompt;
-  if (instructions != null && operation !== "task") {
+  if (instructions != null && operation !== 'task') {
     const items = Array.isArray(instructions) ? instructions : [instructions];
     const systemParts = items.flatMap((item) =>
-      parts({ content: item?.role === "system" ? item.content : item }),
+      parts({ content: item?.role === 'system' ? item.content : item }),
     );
-    list.unshift({ role: "system", parts: systemParts });
+    list.unshift({ role: 'system', parts: systemParts });
   }
-  const isInstruction = (m: { role: string }) => m.role === "system" || m.role === "developer";
+  const isInstruction = (m: { role: string }) => m.role === 'system' || m.role === 'developer';
   const system = list.filter(isInstruction);
   const rest = list.filter((m) => !isInstruction(m));
   return {
     ...encoded(
-      "gen_ai.system_instructions",
+      'gen_ai.system_instructions',
       system.length ? system.flatMap((m) => m.parts) : undefined,
       policy,
     ),
@@ -193,8 +193,8 @@ function request(span: Span, operation: string, args: unknown[], policy: TraceEx
 }
 
 function metadata(span: Span, { id, model, usage }: Response, inv: LLMInvocation) {
-  if (typeof id === "string") inv.responseId = id;
-  if (typeof model === "string") inv.responseModelName = model;
+  if (typeof id === 'string') inv.responseId = id;
+  if (typeof model === 'string') inv.responseModelName = model;
   if (!usage) return;
   // Preserve partial usage from earlier chunks. LoongSuite emits the totals
   // when the invocation stops, including on error.
@@ -210,12 +210,12 @@ function metadata(span: Span, { id, model, usage }: Response, inv: LLMInvocation
     usage.cache_creation_input_tokens;
   const reasoning =
     usage.completion_tokens_details?.reasoning_tokens ?? usage.output_tokens_details?.reasoning_tokens;
-  const valid = (n: unknown): n is number => typeof n === "number" && Number.isSafeInteger(n) && n >= 0;
+  const valid = (n: unknown): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0;
   if (valid(input)) inv.inputTokens = input;
   if (valid(output)) inv.outputTokens = output;
   if (valid(read)) inv.usageCacheReadInputTokens = read;
-  if (valid(write)) span.setAttribute("gen_ai.usage.cache_write.input_tokens", write);
-  if (valid(reasoning)) span.setAttribute("gen_ai.usage.reasoning.output_tokens", reasoning);
+  if (valid(write)) span.setAttribute('gen_ai.usage.cache_write.input_tokens', write);
+  if (valid(reasoning)) span.setAttribute('gen_ai.usage.reasoning.output_tokens', reasoning);
 }
 
 type Choice = { message: Message; finish_reason?: string; calls: Map<number, ToolCall> };
@@ -238,7 +238,7 @@ export class ResponseCollector {
     private policy: TraceExporterConfig,
     private invocation: LLMInvocation | undefined,
   ) {}
-  private append(prev = "", delta = "") {
+  private append(prev = '', delta = '') {
     const limit = this.policy.maxContentLength;
     return limit === undefined ? prev + delta : prev + delta.slice(0, limit - prev.length);
   }
@@ -247,19 +247,19 @@ export class ResponseCollector {
     this.first = false;
     const start = this.invocation?.monotonicStartS;
     if (firstMs == null && start != null) firstMs = Math.max(0, performance.now() - start * 1000);
-    if (firstMs != null) this.span.setAttribute("gen_ai.response.time_to_first_chunk", firstMs / 1000);
+    if (firstMs != null) this.span.setAttribute('gen_ai.response.time_to_first_chunk', firstMs / 1000);
   }
   accept(value: unknown, stream: boolean) {
     if (value == null) return;
-    if (this.operation === "embeddings") {
+    if (this.operation === 'embeddings') {
       const inv = this.invocation!;
       metadata(this.span, value as Response, inv);
-      if (inv.responseId) this.span.setAttribute("gen_ai.response.id", inv.responseId);
-      if (inv.responseModelName) this.span.setAttribute("gen_ai.response.model", inv.responseModelName);
+      if (inv.responseId) this.span.setAttribute('gen_ai.response.id', inv.responseId);
+      if (inv.responseModelName) this.span.setAttribute('gen_ai.response.model', inv.responseModelName);
       return;
     }
-    if (this.operation !== "chat") {
-      if (stream && this.policy.captureContent !== false && typeof value === "string") {
+    if (this.operation !== 'chat') {
+      if (stream && this.policy.captureContent !== false && typeof value === 'string') {
         const remaining = (this.policy.maxContentLength ?? Infinity) - this.captured;
         if (remaining > 0) {
           this.chunks.push(value.slice(0, remaining));
@@ -267,20 +267,20 @@ export class ResponseCollector {
         }
       }
       if (!stream && !overriddenOutputs.has(this.span) && this.policy.captureContent !== false) {
-        const tool = this.operation === "execute_tool";
+        const tool = this.operation === 'execute_tool';
         record(
           this.span,
-          tool ? "gen_ai.tool.call.result" : output,
-          tool ? value : messages(value, "assistant"),
+          tool ? 'gen_ai.tool.call.result' : output,
+          tool ? value : messages(value, 'assistant'),
           this.policy,
         );
       }
       return;
     }
     const response = value as Response;
-    if (stream) this.span.setAttribute("gen_ai.request.stream", true);
+    if (stream) this.span.setAttribute('gen_ai.request.stream', true);
     metadata(this.span, response, this.invocation!);
-    const choices = response.choices ?? (typeof value === "string" ? [{ text: value }] : []);
+    const choices = response.choices ?? (typeof value === 'string' ? [{ text: value }] : []);
     for (const [i, choice] of choices.entries()) {
       const msg: Message = choice.delta ?? choice.message ?? { content: choice.text };
       if (
@@ -295,7 +295,7 @@ export class ResponseCollector {
         this.firstOutput();
       }
       const index = choice.index ?? i;
-      const state: Choice = this.choices.get(index) ?? { message: { role: "assistant" }, calls: new Map() };
+      const state: Choice = this.choices.get(index) ?? { message: { role: 'assistant' }, calls: new Map() };
       this.choices.set(index, state);
       if (choice.finish_reason) state.finish_reason = choice.finish_reason;
       if (this.policy.captureContent === false) continue;
@@ -303,10 +303,10 @@ export class ResponseCollector {
         state.message = msg;
         continue;
       }
-      if (typeof msg.content === "string")
+      if (typeof msg.content === 'string')
         state.message.content = this.append(state.message.content as string, msg.content);
       const reasoningDelta = msg.reasoning_content ?? msg.reasoning;
-      if (typeof reasoningDelta === "string" && reasoningDelta)
+      if (typeof reasoningDelta === 'string' && reasoningDelta)
         state.message.reasoning_content = this.append(state.message.reasoning_content, reasoningDelta);
       for (const [j, call] of (msg.tool_calls ?? []).entries()) {
         let slot = call.index ?? j;
@@ -335,32 +335,32 @@ export class ResponseCollector {
   finish(errorType?: string) {
     if (!overriddenInputs.has(this.span)) this.span.setAttributes(this.inputs);
     this.inputs = {};
-    if (this.operation === "embeddings" && this.invocation) {
+    if (this.operation === 'embeddings' && this.invocation) {
       // LoongSuite 0.1.1 records chat only. Its recorder defaults to chat unless explicitly overridden.
       this.embeddingMetrics?.record(
         this.span,
         {
           ...this.invocation,
           outputTokens: undefined,
-          metricAttributes: { "gen_ai.operation.name": "embeddings" },
+          metricAttributes: { 'gen_ai.operation.name': 'embeddings' },
         },
         { errorType },
       );
       return;
     }
-    if (this.chunks.length) this.accept(this.chunks.join(""), false);
+    if (this.chunks.length) this.accept(this.chunks.join(''), false);
     if (!this.choices.size) return;
     const list = [...this.choices.values()];
     const reasons = list.flatMap((c) => (c.finish_reason ? [c.finish_reason] : []));
     if (reasons.length)
-      this.span.setAttributes(normalizeAttributes({ "gen_ai.response.finish_reasons": reasons }));
+      this.span.setAttributes(normalizeAttributes({ 'gen_ai.response.finish_reasons': reasons }));
     if (this.policy.captureContent === false || overriddenOutputs.has(this.span)) return;
     record(
       this.span,
       output,
       list.map(({ message, finish_reason, calls }) => {
         if (calls.size) message.tool_calls = [...calls.values()];
-        return { role: message.role ?? "assistant", parts: parts(message), finish_reason };
+        return { role: message.role ?? 'assistant', parts: parts(message), finish_reason };
       }),
       this.policy,
     );

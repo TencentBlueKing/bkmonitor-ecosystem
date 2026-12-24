@@ -6,9 +6,9 @@
 // an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the
 // specific language governing permissions and limitations under the License.
 
-import { start, type Invocation } from "../wrappers";
-import { observe } from "../messages";
-import { runtime } from "../context";
+import { start, type Invocation } from '../wrappers';
+import { observe } from '../messages';
+import { runtime } from '../context';
 
 type Data = Record<string, unknown>;
 type Message = {
@@ -28,7 +28,7 @@ type Message = {
 function message(m: Message) {
   const type = m.getType?.() ?? m._getType?.();
   return {
-    role: type === "human" ? "user" : type === "ai" ? "assistant" : type,
+    role: type === 'human' ? 'user' : type === 'ai' ? 'assistant' : type,
     content: m.content,
     tool_call_id: m.tool_call_id,
     tool_calls: m.tool_calls?.map((c) => ({ id: c.id, function: { name: c.name, arguments: c.args } })),
@@ -36,7 +36,7 @@ function message(m: Message) {
 }
 // Restrict framework state to messages instead of serializing callback
 // managers or arbitrary graph state alongside the conversation.
-function chainData(state: Data, field: "input" | "output") {
+function chainData(state: Data, field: 'input' | 'output') {
   if (!state || runtime.options.captureContent === false) return;
   if (state[field] !== undefined) return state[field];
   if (!Array.isArray(state.messages)) return;
@@ -47,12 +47,12 @@ type Result = {
   llmOutput?: Data;
 };
 function string(value: unknown) {
-  return typeof value === "string" ? value : undefined;
+  return typeof value === 'string' ? value : undefined;
 }
 
 // Resolve parent runs by ID: LangChain dispatches callbacks asynchronously.
 // Only the outer chain creates a root; LangGraph's internal nodes share it.
-export function langChainCallbacks(name = "langchain") {
+export function langChainCallbacks(name = 'langchain') {
   const runs = new Map<string, Invocation>();
   const parents = new Map<string, Invocation>();
   function parent(id?: string) {
@@ -68,7 +68,7 @@ export function langChainCallbacks(name = "langchain") {
     inv?.end(result, error);
   }
   function fail(error: unknown, id: string) {
-    observe(() => end(id, undefined, error instanceof Error ? error.constructor.name : "Error"));
+    observe(() => end(id, undefined, error instanceof Error ? error.constructor.name : 'Error'));
   }
   function model(
     id: string,
@@ -81,7 +81,7 @@ export function langChainCallbacks(name = "langchain") {
     save(
       id,
       start(
-        "chat",
+        'chat',
         { model: string(metadata?.ls_model_name ?? params?.model), provider: string(metadata?.ls_provider) },
         [{ messages: input }],
         parent(pid)?.ctx,
@@ -93,11 +93,11 @@ export function langChainCallbacks(name = "langchain") {
       observe(() => {
         const outer = parent(pid);
         if (outer) parents.set(id, outer);
-        else save(id, start("invoke_agent", { name }, [chainData(inputs, "input")]));
+        else save(id, start('invoke_agent', { name }, [chainData(inputs, 'input')]));
       });
     },
     handleChainEnd(outputs: Data, id: string) {
-      observe(() => end(id, chainData(outputs, "output")));
+      observe(() => end(id, chainData(outputs, 'output')));
     },
     handleChainError(error: unknown, id: string) {
       fail(error, id);
@@ -180,13 +180,13 @@ export function langChainCallbacks(name = "langchain") {
       observe(() => {
         // CallbackManager serializes structured tool inputs before dispatch.
         let args: unknown = input;
-        if (runtime.options.captureContent !== false && typeof input === "string" && /^\s*[\[{]/.test(input))
+        if (runtime.options.captureContent !== false && typeof input === 'string' && /^\s*[\[{]/.test(input))
           observe(() => {
             args = JSON.parse(input);
           });
         save(
           id,
-          start("execute_tool", { name: runName ?? tool?.id?.at(-1), toolCallId }, [args], parent(pid)?.ctx),
+          start('execute_tool', { name: runName ?? tool?.id?.at(-1), toolCallId }, [args], parent(pid)?.ctx),
         );
       });
     },
@@ -195,12 +195,12 @@ export function langChainCallbacks(name = "langchain") {
       observe(() => {
         const msg = output as Message | null;
         const type =
-          typeof msg?.getType === "function"
+          typeof msg?.getType === 'function'
             ? msg.getType()
-            : typeof msg?._getType === "function"
+            : typeof msg?._getType === 'function'
               ? msg._getType()
               : undefined;
-        result = type === "tool" ? msg?.content : output;
+        result = type === 'tool' ? msg?.content : output;
       });
       observe(() => end(id, result));
     },

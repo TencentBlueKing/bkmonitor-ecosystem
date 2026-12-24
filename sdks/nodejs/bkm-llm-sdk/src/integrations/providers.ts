@@ -6,21 +6,20 @@
 // an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the
 // specific language governing permissions and limitations under the License.
 
-import type { Adapter } from "../wrappers";
-import { blocks } from "./events";
-import { runtime } from "../context";
+import type { Adapter } from '../wrappers';
+import { blocks } from './events';
+import { runtime } from '../context';
+
+function anthropicMessage(m: { role: string; content: string | Parameters<typeof blocks>[0] }) {
+  return typeof m.content === 'string' ? m : { role: m.role, parts: blocks(m.content) };
+}
 
 /** @internal */
 export const anthropic: Adapter = {
   request({ messages, system, temperature, top_p, max_tokens, stream }) {
-    const input =
-      runtime.options.captureContent === false
-        ? []
-        : (messages ?? []).map((m: { role: string; content: string | Parameters<typeof blocks>[0] }) =>
-            typeof m.content === "string" ? m : { role: m.role, parts: blocks(m.content) },
-          );
+    const input = runtime.options.captureContent === false ? [] : (messages ?? []).map(anthropicMessage);
     if (system && runtime.options.captureContent !== false)
-      input.unshift({ role: "system", content: system });
+      input.unshift({ role: 'system', content: system });
     return { messages: input, temperature, top_p, max_tokens, stream };
   },
   response(event, stream) {
@@ -42,7 +41,7 @@ export const anthropic: Adapter = {
       };
     const part = event.content_block ?? event.delta;
     if (!part) return result;
-    const tool = part.type === "tool_use" || part.type === "input_json_delta";
+    const tool = part.type === 'tool_use' || part.type === 'input_json_delta';
     const delta = {
       content: part.text,
       reasoning_content: part.thinking,
@@ -63,10 +62,10 @@ type GeminiPart = {
 function geminiParts(parts: GeminiPart[] = []) {
   const result: unknown[] = [];
   for (const p of parts) {
-    if (p.text) result.push({ type: p.thought ? "reasoning" : "text", content: p.text });
+    if (p.text) result.push({ type: p.thought ? 'reasoning' : 'text', content: p.text });
     if (p.functionCall) {
       result.push({
-        type: "tool_call",
+        type: 'tool_call',
         id: p.functionCall.id,
         name: p.functionCall.name,
         arguments: p.functionCall.args,
@@ -74,7 +73,7 @@ function geminiParts(parts: GeminiPart[] = []) {
     }
     if (p.functionResponse) {
       result.push({
-        type: "tool_call_response",
+        type: 'tool_call_response',
         id: p.functionResponse.id,
         response: p.functionResponse.response,
       });
@@ -83,19 +82,19 @@ function geminiParts(parts: GeminiPart[] = []) {
   return result;
 }
 function geminiDelta(parts: GeminiPart[] = []) {
-  let content = "",
-    reasoning = "";
-  const tool_calls = [];
+  let content = '',
+    reasoning = '';
+  const toolCalls = [];
   for (const { text, thought, functionCall } of parts) {
-    if (thought) reasoning += text ?? "";
-    else content += text ?? "";
+    if (thought) reasoning += text ?? '';
+    else content += text ?? '';
     if (functionCall)
-      tool_calls.push({
+      toolCalls.push({
         id: functionCall.id,
         function: { name: functionCall.name, arguments: JSON.stringify(functionCall.args) },
       });
   }
-  return { content, tool_calls, reasoning_content: reasoning || undefined };
+  return { content, tool_calls: toolCalls, reasoning_content: reasoning || undefined };
 }
 /** @internal */
 export const gemini: Adapter = {
@@ -111,14 +110,14 @@ export const gemini: Adapter = {
       .flat()
       .filter((item) => item != null)
       .map((item) => {
-        if (typeof item === "string") return { role: "user", content: item };
+        if (typeof item === 'string') return { role: 'user', content: item };
         const mapped = geminiParts(item.parts ?? [item]);
         const isToolResponse =
-          mapped.length > 0 && mapped.every((p) => (p as { type?: string }).type === "tool_call_response");
-        const role = item.role === "model" ? "assistant" : isToolResponse ? "tool" : "user";
+          mapped.length > 0 && mapped.every((p) => (p as { type?: string }).type === 'tool_call_response');
+        const role = item.role === 'model' ? 'assistant' : isToolResponse ? 'tool' : 'user';
         return { role, parts: mapped };
       });
-    if (config?.systemInstruction) messages.unshift({ role: "system", content: config.systemInstruction });
+    if (config?.systemInstruction) messages.unshift({ role: 'system', content: config.systemInstruction });
     return { messages, ...settings };
   },
   response(value, stream) {
@@ -136,12 +135,12 @@ export const gemini: Adapter = {
       (c: { index?: number; finishReason?: string; content?: { parts: GeminiPart[] } }) => {
         const rawParts = c.content?.parts ?? [];
         const hasToolCalls = rawParts.some((p) => p.functionCall != null);
-        const finish_reason = hasToolCalls && c.finishReason === "STOP" ? "tool_call" : c.finishReason;
-        if (stream) return { index: c.index, delta: geminiDelta(rawParts), finish_reason };
+        const finishReason = hasToolCalls && c.finishReason === 'STOP' ? 'tool_call' : c.finishReason;
+        if (stream) return { index: c.index, delta: geminiDelta(rawParts), finish_reason: finishReason };
         return {
           index: c.index,
-          message: { role: "assistant", parts: geminiParts(rawParts) },
-          finish_reason,
+          message: { role: 'assistant', parts: geminiParts(rawParts) },
+          finish_reason: finishReason,
         };
       },
     );
