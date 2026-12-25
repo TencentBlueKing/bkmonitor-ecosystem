@@ -1,8 +1,8 @@
-# 蓝盾事件说明
+# 蓝盾流水线事件说明
 
 ## 1. 概述
 
-蓝盾构建事件记录流水线及其各阶段、作业和步骤的执行过程与结果。
+蓝盾流水线事件记录流水线及其各阶段、作业和步骤的执行过程与结果。
 在「事件检索」中选择「蓝盾构建事件数据」查看构建记录。
 
 排查失败步骤时，先查看 `dimensions.stepName` 确认步骤名称，再查看 `dimensions.errorMessage` 了解失败原因。
@@ -41,9 +41,6 @@
 | `event.extra.reviewDuration` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `int` | 审核耗时（毫秒） | `125000` |
 | `event.extra.startTime` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `int` | 启动时间（Unix 毫秒） | `1700000000000` |
 | `event.extra.systemDuration` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `int` | 系统耗时（毫秒） | `125000` |
-| `event.extra.bytes` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `int` | 事件大小（字节） | `1024` |
-| `event.extra.elapsed` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `int` | 事件耗时（毫秒） | `125000` |
-| `event.extra.value` | ![stable](https://img.shields.io/badge/-stable-lightgreen) | `int` | 事件值 | `1` |
 
 **[1] `event_name`**
 
