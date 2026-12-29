@@ -43,13 +43,8 @@ export function selection(agents) {
 
 export function endpointUrl(value) {
   const url = URL.parse(value);
-  if (
-    !url ||
-    !['http:', 'https:'].includes(url.protocol) ||
-    url.username ||
-    url.password ||
-    /[?#]/.test(value)
-  ) {
+  const http = url && ['http:', 'https:'].includes(url.protocol);
+  if (!http || url.username || url.password || /[?#]/.test(value)) {
     throw new Error('请提供不含凭据、查询参数或片段的 OTLP/HTTP 地址');
   }
   return url.href;
@@ -74,10 +69,10 @@ function settings(current, { endpoint, agents, token }) {
 export async function download(dir, name) {
   const url = `https://github.com/alibaba/loongsuite-pilot/releases/download/v${version}/${name}`;
   const response = await fetch(url, { signal: AbortSignal.timeout(120_000) });
-  if (!response.ok) throw new Error(name + ' 下载失败，HTTP ' + response.status);
+  if (!response.ok) throw new Error(`${name} 下载失败，HTTP ${response.status}`);
   const data = Buffer.from(await response.arrayBuffer());
   if (createHash('sha256').update(data).digest('hex') !== hashes[name]) {
-    throw new Error(name + ' SHA-256 校验失败');
+    throw new Error(`${name} SHA-256 校验失败`);
   }
   const file = join(dir, name);
   writeFileSync(file, data);
@@ -85,9 +80,15 @@ export async function download(dir, name) {
 }
 
 export function command(windows, script, archive, agents) {
-  const args = windows
-    ? ['powershell.exe', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File']
-    : ['bash'];
+  const powershell = [
+    'powershell.exe',
+    '-NoProfile',
+    '-NonInteractive',
+    '-ExecutionPolicy',
+    'Bypass',
+    '-File',
+  ];
+  const args = windows ? powershell : ['bash'];
   if (!archive) return [...args, script, 'uninstall'];
   args.push(script, 'install');
   if (windows) {
@@ -130,7 +131,7 @@ export function configure(root, options, execute) {
 
   // 安装器会合并配置并立即启动服务，首次启动前就要写入导出策略。
   mkdirSync(root, { recursive: true, mode: 0o700 });
-  save(path, JSON.stringify(settings(config, options), null, 2) + '\n');
+  save(path, `${JSON.stringify(settings(config, options), null, 2)}\n`);
   try {
     execute();
   } catch (error) {
@@ -145,11 +146,8 @@ export async function waitForPilot(root, started, attempts = 20) {
   for (let attempt = 0; attempt < attempts; attempt++) {
     try {
       const state = JSON.parse(readFileSync(join(root, 'logs/runtime.json'), 'utf8'));
-      if (
-        state.status === 'active' &&
-        state.packageVersion === version &&
-        Date.parse(state.updatedAt) >= started
-      ) {
+      const active = state.status === 'active' && state.packageVersion === version;
+      if (active && Date.parse(state.updatedAt) >= started) {
         process.kill(state.pid, 0);
         return;
       }
@@ -163,18 +161,16 @@ export async function waitForPilot(root, started, attempts = 20) {
 
 export async function run(root, options) {
   const overrides = /^(AGENT_DATA_COLLECTION_CONFIG$|HTTP_REPORT_URL$|LOONGSUITE_(PILOT|SLS)_)/i;
-  if (
-    existsSync(join(root, 'configs/inner/data_config.json')) ||
-    Object.keys(process.env).some((key) => overrides.test(key) && process.env[key])
-  ) {
+  const conflict = Object.keys(process.env).some((key) => overrides.test(key) && process.env[key]);
+  if (conflict || existsSync(join(root, 'configs/inner/data_config.json'))) {
     throw new Error('检测到其他 Pilot 配置或环境变量，请先解除冲突');
   }
   const windows = process.platform === 'win32';
   const dir = mkdtempSync(join(tmpdir(), 'bkm-llm-pilot-'));
   try {
     const script = await download(dir, windows ? 'installer.ps1' : 'installer.sh');
-    const archive =
-      options && (await download(dir, windows ? 'loongsuite-pilot.zip' : 'loongsuite-pilot.tar.gz'));
+    const name = windows ? 'loongsuite-pilot.zip' : 'loongsuite-pilot.tar.gz';
+    const archive = options && (await download(dir, name));
     const [program, ...args] = command(windows, script, archive, options?.agents.join(','));
     const started = Date.now();
     configure(root, options, () => execFileSync(program, args, { stdio: ['ignore', 'inherit', 'inherit'] }));
