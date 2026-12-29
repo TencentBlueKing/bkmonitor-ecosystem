@@ -422,15 +422,25 @@ def test_max_content_length_preserves_valid_json_or_omits() -> None:
     assert len(norm_nested["gcp.vertex.agent.llm_request"]) == 128
 
 
-def test_native_compression_all_disabled_and_config_validation(caplog) -> None:
-    """Compression delegates to OTel env, all-disabled signals are no-op, unknown keys warn."""
-    from bkm_llm_sdk._exporters import _build_otlp_exporter
+@pytest.mark.parametrize(
+    ("signal", "build"),
+    [
+        ("TRACES", sdk_mod._build_otlp_exporter),
+        ("LOGS", sdk_mod._build_otlp_log_exporter),
+        ("METRICS", sdk_mod._build_otlp_metric_exporter),
+    ],
+)
+def test_otlp_exporters_always_use_gzip(signal, build, monkeypatch) -> None:
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_COMPRESSION", "none")
+    monkeypatch.setenv(f"OTEL_EXPORTER_OTLP_{signal}_COMPRESSION", "none")
+    exporter = build(None, None)
+    try:
+        assert exporter._compression.value == "gzip"
+    finally:
+        exporter.shutdown()
 
-    with patch.dict(os.environ, {"OTEL_EXPORTER_OTLP_COMPRESSION": "none"}, clear=True):
-        exp = _build_otlp_exporter(None, None, None)
-        assert exp._compression.value == "none"  # type: ignore[attr-defined]
-        exp.shutdown()
 
+def test_all_disabled_and_config_validation(caplog) -> None:
     # All 3 signals disabled -> no-op, zero patches
     assert bkm_llm_sdk.init(traces={"enabled": False}, logs={"enabled": False}, metrics={"enabled": False}) == []
     assert sdk_mod._INITIALIZED is False

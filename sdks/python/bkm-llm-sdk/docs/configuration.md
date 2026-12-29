@@ -2,6 +2,8 @@
 
 `bkm_llm_sdk.init()` 常规接入只需传入 `service_name`、`endpoint` 和 `api_key`，其余能力按 `traces`、`logs`、`metrics` 分组按需配置。省略任意信号配置或其 `enabled` 字段时，默认全部开启。
 
+SDK 对链路、日志和指标的 OTLP/HTTP 请求统一使用 gzip 压缩，忽略 OpenTelemetry 的压缩环境变量。
+
 ## 0x01 `init()` 分组配置
 
 ```python

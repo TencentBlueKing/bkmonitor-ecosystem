@@ -6,7 +6,7 @@
 # an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the
 # specific language governing permissions and limitations under the License.
 
-"""OTLP HTTP/Protobuf signal exporter builders delegating native OTel env vars to OTel SDK."""
+"""OTLP HTTP/Protobuf signal exporters with gzip compression."""
 
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ from collections.abc import Mapping
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
+from opentelemetry.exporter.otlp.proto.http import Compression
 from opentelemetry.exporter.otlp.proto.http.metric_exporter import OTLPMetricExporter
 from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
 from opentelemetry.sdk.metrics.export import MetricExporter
@@ -100,7 +101,7 @@ def _build_otlp_signal_exporter(
     resolved_headers = _resolve_headers(api_key, headers)
     if resolved_headers:
         kwargs["headers"] = resolved_headers
-    return exporter_cls(**kwargs)
+    return exporter_cls(compression=Compression.Gzip, **kwargs)
 
 
 def _build_otlp_exporter(
