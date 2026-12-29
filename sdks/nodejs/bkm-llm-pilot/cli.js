@@ -58,7 +58,7 @@ try {
   if (action === 'install') {
     const options = installOptions(args);
     const endpoint = endpointUrl(options?.endpoint);
-    const { agents, serviceName } = options;
+    const { agents = 'all', serviceName } = options;
     const hasText = (value) => typeof value === 'string' && value.trim();
     const valid = Array.isArray(agents) && agents.length && agents.every(hasText);
     if (agents !== 'all' && !valid) {
@@ -81,7 +81,7 @@ try {
     console.log('采集服务已卸载，本地配置和日志已保留。');
   } else {
     console.log(`bkm-llm-pilot agents
-bkm-llm-pilot install --endpoint <URL> [--token <TOKEN>] [--service-name <NAME>] --agents <ID,...|all>
+bkm-llm-pilot install --endpoint <URL> [--token <TOKEN>] [--service-name <NAME>] [--agents <ID,...|all>]
 bkm-llm-pilot install --config <file.json>
 bkm-llm-pilot status
 bkm-llm-pilot uninstall`);

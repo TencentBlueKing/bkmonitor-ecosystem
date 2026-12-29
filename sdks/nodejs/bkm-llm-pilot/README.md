@@ -19,8 +19,7 @@ npm install -g @blueking/bkm-llm-pilot
 bkm-llm-pilot install \
   --endpoint "<OTLP_ENDPOINT>" \
   --token "<TOKEN>" \
-  --service-name "coding-assistant" \
-  --agents codex,antigravity
+  --service-name "coding-assistant"
 
 bkm-llm-pilot status
 ```
@@ -30,11 +29,11 @@ bkm-llm-pilot status
 | `--endpoint` | 调用链上报地址 | 国内站点请填写「`<OTLP_ENDPOINT>`」，<br />其他环境、跨云场景请按页面接入指引填写。 |
 | `--token` | 应用 Token | 替换前文提及的应用 `TOKEN` |
 | `--service-name` | 服务名（可选） | 请填写为 `coding-assistant`。<br />默认为 `bkm-llm-pilot-<Agent 类型>`，如 `bkm-llm-pilot-codex`。 |
-| `--agents` | Agent 代号 | 必填。多个代号用英文逗号分隔，`all` 自动发现本机客户端。 |
+| `--agents` | Agent 代号（可选） | 默认为 `all`，自动发现本机已安装的 Agent。<br />多个代号用英文逗号分隔，如 `codex,antigravity`。 |
 
 ## 0x02 支持的 Agent
 
-使用 `--agents` 指定表中的代号。✅ 表示支持采集，❌ 表示暂不支持或尚未验证。客户端和采集服务都在 WSL 中运行时，请查看 Linux 列。
+可用 `--agents` 指定表中的代号。✅ 表示支持采集，❌ 表示暂不支持或尚未验证。客户端和采集服务都在 WSL 中运行时，请查看 Linux 列。
 
 | Agent / 客户端 | `--agents` 代号 | macOS | Linux | Windows |
 | --- | --- | :---: | :---: | :---: |
@@ -67,7 +66,7 @@ bkm-llm-pilot status
 | **TRAE** | [a] **TRAE** 国内版 IDE：`trae-cn`<br />[b] **trae-agent** CLI：`trae-agent` | ✅ | ✅ | ✅ |
 | **Wukong** | `wukong` | ✅ | ✅ | ❌ |
 
-- 接入 Qoder 的 JetBrains 插件时，请同时指定 `--agents qoder,qoder-jetbrains`。
+- 按代号接入 Qoder 的 JetBrains 插件时，请同时指定 `--agents qoder,qoder-jetbrains`。
 - 如果在接入后才安装 `trae-cli`，请重新执行 `install`。
 
 </details>

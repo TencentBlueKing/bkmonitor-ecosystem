@@ -478,13 +478,21 @@ test('显式选择 all 时移除范围限制，保留单个客户端的采集策
   assert.equal(JSON.parse(readFileSync(path)).agents.dsh.enabled, false);
 });
 
-test('安装参数拒绝空服务名和无效 Token，错误信息不回显 Token', () => {
-  const args = ['cli.js', 'install', '--endpoint', options.endpoint, '--agents', 'codex'];
-  for (const [extra, expected] of [
-    [['--token', options.token, '--service-name', '  '], /服务名/],
-    [['--token', 'test-only invalid'], /Token/],
+test('安装时可省略 Agent，拒绝显式空值且不回显 Token', (t) => {
+  const { path } = sandbox(t);
+  writeFileSync(path, JSON.stringify({ endpoint: options.endpoint }));
+  const args = ['--endpoint', options.endpoint];
+  for (const [flags, expected] of [
+    [args, /Token/],
+    [['--config', path], /Token/],
+    [[...args, '--agents', ''], /Agent/],
+    [[...args, '--token', options.token, '--service-name', '  '], /服务名/],
+    [[...args, '--token', 'test-only invalid'], /Token/],
   ]) {
-    const result = spawnSync(process.execPath, [...args, ...extra], { encoding: 'utf8' });
+    const result = spawnSync(process.execPath, ['cli.js', 'install', ...flags], {
+      input: '',
+      encoding: 'utf8',
+    });
     assert.equal(result.status, 1);
     assert.match(result.stderr, expected);
     assert.doesNotMatch(result.stderr, /test-only/);
