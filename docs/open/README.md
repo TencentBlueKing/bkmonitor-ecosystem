@@ -36,7 +36,7 @@
 
 ## Agent 与 LLM
 
-<a href="https://github.com/TencentBlueKing/bkmonitor-ecosystem/blob/master/docs/open/js/bkm-llm-pilot/README.md" target="_blank">本机 Agent（LLM Pilot）接入</a>，查看支持的客户端和平台，一次接入多个 Agent。
+<a href="https://github.com/TencentBlueKing/bkmonitor-ecosystem/blob/master/docs/open/js/bkm-llm-pilot/README.md" target="_blank">AI Agent 客户端接入</a>，查看支持的客户端和平台，一次接入多个 Agent。
 
 <a href="https://github.com/TencentBlueKing/bkmonitor-ecosystem/blob/master/docs/open/common/ai/agent-llm.md" target="_blank">Agent 与 LLM 通用接入及核心字段</a>：通过 OpenTelemetry 上报 Agent、模型和工具调用，查阅核心字段与完整字段说明。
 

@@ -47,6 +47,19 @@ jobs:
         shell: pwsh
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
+          @'
+          import child from 'node:child_process';
+          import { syncBuiltinESMExports } from 'node:module';
+          delete process.env.NODE_OPTIONS;
+          const run = child.execFileSync;
+          child.execFileSync = (cmd, args, options) => {
+            if (cmd !== 'powershell.exe') return run(cmd, args, options);
+            return run(cmd, args, { ...options, stdio: ['ignore', 'inherit', 'inherit'] });
+          };
+          syncBuiltinESMExports();
+          '@ | Set-Content "$env:RUNNER_TEMP/installer-log.mjs"
+          $log = [uri]::new("$env:RUNNER_TEMP/installer-log.mjs")
+          $env:NODE_OPTIONS = "--import=$($log.AbsoluteUri)"
           bkm-llm-pilot.cmd install --endpoint http://127.0.0.1:4318 --token test-only
           bkm-llm-pilot.cmd status
           bkm-llm-pilot.cmd uninstall

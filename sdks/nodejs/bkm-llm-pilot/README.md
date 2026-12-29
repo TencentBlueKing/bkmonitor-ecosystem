@@ -16,10 +16,7 @@
 ```shell
 npm install -g @blueking/bkm-llm-pilot
 
-bkm-llm-pilot install \
-  --endpoint "<OTLP_ENDPOINT>" \
-  --token "<TOKEN>" \
-  --service-name "coding-assistant"
+bkm-llm-pilot install --endpoint "<OTLP_ENDPOINT>" --token "<TOKEN>" --service-name "coding-assistant"
 
 bkm-llm-pilot status
 ```
@@ -33,27 +30,17 @@ bkm-llm-pilot status
 
 ## 0x02 支持的 Agent
 
-可用 `--agents` 指定表中的代号。✅ 表示支持采集，❌ 表示暂不支持或尚未验证。客户端和采集服务都在 WSL 中运行时，请查看 Linux 列。
-
-| Agent / 客户端 | `--agents` 代号 | macOS | Linux | Windows |
+| Agent / 客户端 *[1]* | `--agents` 代号 | macOS | Linux *[2]* | Windows |
 | --- | --- | :---: | :---: | :---: |
 | **WorkBuddy** | [a] **WorkBuddy** 国内版：`workbuddy`<br />[b] **WorkBuddy** 国际版：`workbuddy-ai` | ✅ | ✅ | ✅ |
 | **CodeBuddy** | [a] **CodeBuddy IDE** 国内版：`codebuddy-ide`<br />[b] **CodeBuddy IDE** 国际版：`codebuddy-ide-intl` | ✅ | ❌ | ❌ |
 | **Codex** | CLI、桌面端、IDE 扩展：`codex` | ✅ | ✅ | ✅ |
 | **Claude Code** | CLI：`claude-code` | ✅ | ✅ | ✅ |
-| **Cursor** *[1]* | [a] **Cursor** IDE：`cursor`<br />[b] **Cursor** CLI：`cursor-cli` | ✅ | ✅ | ✅ |
+| **Cursor** *[3]* | [a] **Cursor** IDE：`cursor`<br />[b] **Cursor** CLI：`cursor-cli` | ✅ | ✅ | ✅ |
 | **Antigravity** | [a] **Antigravity** App、IDE：`antigravity`<br />[b] **Antigravity** CLI：`antigravity-cli` | ✅ | ✅ | ✅ |
 | **DeepSeek Harness** | `dsh` | ✅ | ✅ | ✅ |
 | **GitHub Copilot** | CLI：`copilot` | ✅ | ✅ | ✅ |
 | **OpenCode** | `opencode` | ✅ | ✅ | ✅ |
-
-- *[1] 指定任一代号即可同时接入 Cursor IDE 和 CLI。*
-
-<details>
-<summary>查看更多 Agent</summary>
-
-| Agent / 客户端 | `--agents` 代号 | macOS | Linux | Windows |
-| --- | --- | :---: | :---: | :---: |
 | **Doubao** | [a] **Doubao** App：`doubao`<br />[b] **Doubao** Work：`doubao-work` | ✅ | ❌ | ✅ |
 | **Grok Build** | `grok-build` | ✅ | ✅ | ✅ |
 | **Hermes Agent** | `hermes-agent` | ✅ | ✅ | ✅ |
@@ -61,15 +48,16 @@ bkm-llm-pilot status
 | **MiMo Code** | `mimo-code` | ✅ | ✅ | ✅ |
 | **OpenClaw** | `openclaw` | ✅ | ✅ | ✅ |
 | **Pi Coding Agent** | `pi-coding-agent` | ✅ | ✅ | ✅ |
-| **Qoder** | [a] **Qoder** IDE、CLI、桌面端：`qoder`<br />[b] **Qoder** 国内版 IDE、CLI、桌面端：`qoder-cn`<br />[c] **Qoder Work**：`qoder-work`<br />[d] **Qoder Work** 国内版：`qoder-work-cn`<br />[e] **Qoder** JetBrains 插件：`qoder-jetbrains` | ✅ | ✅ | [a] Qoder ✅<br />[b] Qoder 国内版 ✅<br />[c] Work ✅<br />[d] Work 国内版 ✅<br />[e] JetBrains ❌ |
+| **Qoder** *[4]* | [a] **Qoder** IDE、CLI、桌面端：`qoder`<br />[b] **Qoder** 国内版 IDE、CLI、桌面端：`qoder-cn`<br />[c] **Qoder Work**：`qoder-work`<br />[d] **Qoder Work** 国内版：`qoder-work-cn`<br />[e] **Qoder** JetBrains 插件：`qoder-jetbrains` | ✅ | ✅ | [a] Qoder ✅<br />[b] Qoder 国内版 ✅<br />[c] Work ✅<br />[d] Work 国内版 ✅<br />[e] JetBrains ❌ |
 | **Qwen** | [a] **Qwen Code** CLI：`qwen-code-cli`<br />[b] **Qwen Work** 国内版：`qwen-work-cn` | ✅ | ✅ | ✅ |
-| **TRAE** | [a] **TRAE** 国内版 IDE：`trae-cn`<br />[b] **trae-agent** CLI：`trae-agent` | ✅ | ✅ | ✅ |
+| **TRAE** *[5]* | [a] **TRAE** 国内版 IDE：`trae-cn`<br />[b] **trae-agent** CLI：`trae-agent` | ✅ | ✅ | ✅ |
 | **Wukong** | `wukong` | ✅ | ✅ | ❌ |
 
-- 按代号接入 Qoder 的 JetBrains 插件时，请同时指定 `--agents qoder,qoder-jetbrains`。
-- 如果在接入后才安装 `trae-cli`，请重新执行 `install`。
-
-</details>
+- *[1] 可用 `--agents` 指定表中的代号。✅ 表示支持采集，❌ 表示暂不支持或尚未验证。*
+- *[2] 客户端和采集服务都在 WSL 中运行时，请查看 Linux 列。*
+- *[3] 指定任一代号即可同时接入 Cursor IDE 和 CLI。*
+- *[4] 接入 Qoder 的 JetBrains 插件时，请同时指定 `--agents qoder,qoder-jetbrains`。*
+- *[5] 如果在接入后才安装 `trae-cli`，请重新执行 `install`。*
 
 ## 0x03 使用配置文件
 
