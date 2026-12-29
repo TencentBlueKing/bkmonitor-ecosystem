@@ -198,7 +198,7 @@ test('迁移只合并显式启用且受支持的 Agent，重装可缩小范围',
     userId: 'old-user',
     otlpTrace: { endpoint: 'https://old.example.com', headers: { token: 'old-token' } },
   };
-  const original = '\uFEFF' + JSON.stringify(old);
+  const original = `\uFEFF${JSON.stringify(old)}`;
   writeFileSync(legacy, original);
   writeFileSync(current, 'legacy');
   const calls = [];

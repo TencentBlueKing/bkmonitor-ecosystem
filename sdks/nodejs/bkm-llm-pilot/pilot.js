@@ -218,10 +218,8 @@ async function withPluginLogs(root, cache, agents, execute) {
 function legacyConfig(cache, installing) {
   const path = join(cache, 'config.json');
   const file = lstatSync(path, { throwIfNoEntry: false });
-  if (
-    existsSync(join(cache, 'configs/inner/data_config.json')) ||
-    (windows && !file && existsSync(join(cache, 'current')))
-  ) {
+  const orphaned = windows && !file && existsSync(join(cache, 'current'));
+  if (orphaned || existsSync(join(cache, 'configs/inner/data_config.json'))) {
     throw new Error('检测到其他 LoongSuite Pilot 配置，请先解除冲突');
   }
   if (!file) return;
