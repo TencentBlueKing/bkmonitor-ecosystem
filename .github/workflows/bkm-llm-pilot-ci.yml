@@ -1,0 +1,53 @@
+name: "@blueking/bkm-llm-pilot - CI"
+
+on:
+  pull_request:
+    paths: &pilot-paths
+      - "sdks/nodejs/bkm-llm-pilot/**"
+      - "templates/js/bkm-llm-pilot/**"
+      - ".github/workflows/bkm-llm-pilot-*.yml"
+      - ".github/release-drafter-bkm-llm-pilot.yml"
+  push:
+    branches: [master]
+    paths: *pilot-paths
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      matrix:
+        os:
+          - ubuntu-latest
+          - windows-latest
+          # - macos-latest
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: sdks/nodejs/bkm-llm-pilot
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - run: npm test
+      - name: Verify packaged CLI
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm pack
+          npm install --global --ignore-scripts ./blueking-bkm-llm-pilot-*.tgz
+          bkm-llm-pilot --help
+      - name: Verify Windows service lifecycle
+        if: runner.os == 'Windows'
+        timeout-minutes: 6
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          bkm-llm-pilot.cmd install --endpoint http://127.0.0.1:4318 --token test-only
+          bkm-llm-pilot.cmd status
+          bkm-llm-pilot.cmd uninstall
+          if (Test-Path "$HOME/.bkm-llm-pilot/current") { throw 'Pilot is still installed' }
