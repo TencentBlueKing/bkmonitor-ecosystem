@@ -2,9 +2,45 @@
 
 通过 `@blueking/bkm-llm-pilot` 一次接入多个本机 Agent，将会话、模型调用和工具调用上报到蓝鲸应用性能监控（APM）。
 
-## 1. 前置准备
+## 1. 环境要求
 
-### 1.1 支持的 Agent
+请确保本机已安装以下工具。
+
+- <a href="https://nodejs.org/zh-cn/download" target="_blank">Node.js</a> 22.13 或更高版本
+- npm 和 tar
+- Bash 和 curl（仅 macOS 和 Linux）
+- Windows PowerShell（仅 Windows）
+
+执行 `install`、`agents` 和 `uninstall` 时需要访问 GitHub Releases。
+
+## 2. 快速接入
+
+### 2.1 创建应用
+
+{{APPLICATION_SET_UP}}
+
+### 2.2 安装和配置
+
+```shell
+npm install -g @blueking/bkm-llm-pilot
+
+bkm-llm-pilot install \
+  --endpoint "{{access_config.otlp.http_endpoint}}" \
+  --token "{{access_config.token}}" \
+  --service-name "{{service_name}}" \
+  --agents codex,antigravity
+
+bkm-llm-pilot status
+```
+
+| 配置 | 描述 | 备注 |
+| --- | --- | --- |
+| `--endpoint` | 调用链上报地址 | 国内站点请填写「`{{access_config.otlp.http_endpoint}}`」，<br />其他环境、跨云场景请按页面接入指引填写。 |
+| `--token` | 应用 Token | 替换前文提及的应用 `TOKEN` |
+| `--service-name` | 服务名（可选） | 请填写为 `{{service_name}}` |
+| `--agents` | Agent 代号 | 必填。多个代号用英文逗号分隔，`all` 自动发现本机客户端。 |
+
+### 2.3 支持的 Agent
 
 使用 `--agents` 指定表中的代号。✅ 表示支持采集，❌ 表示暂不支持或尚未验证。客户端和采集服务都在 WSL 中运行时，请查看 Linux 列。
 
@@ -44,44 +80,13 @@
 
 </details>
 
-### 1.2 环境要求
-
-请确保本机已安装以下工具。
-
-- <a href="https://nodejs.org/zh-cn/download" target="_blank">Node.js</a> 22.13 或更高版本
-- npm 和 tar
-- Bash 和 curl（仅 macOS 和 Linux）
-- Windows PowerShell（仅 Windows）
-
-执行 `install`、`agents` 和 `uninstall` 时需要访问 GitHub Releases。
-
-## 2. 快速接入
-
-### 2.1 创建应用
-
-{{APPLICATION_SET_UP}}
-
-### 2.2 安装和配置
-
-安装前，请确认对话、代码和工具参数可上报到蓝鲸 APM。若已有插件采集同一客户端，请先停用该插件，避免重复上报。
-
-请用运行客户端的系统账户执行以下命令，接入 Codex 和 Antigravity 桌面端。将示例地址替换为应用的 OTLP/HTTP 地址，按提示输入 Token。
-
-```shell
-npm install -g @blueking/bkm-llm-pilot
-bkm-llm-pilot install --endpoint "{{access_config.otlp.http_endpoint}}" --agents codex,antigravity
-bkm-llm-pilot status
-```
-
-配置保存在 `~/.bkm-llm-pilot/config.json`，其中包含明文 Token。重新执行 `install` 会替换上次的选择。多个代号用英文逗号分隔，使用 `--agents all` 可自动发现本机可用的客户端。
-
 ## 3. 验证上报
 
 重启所选客户端，按提示确认 Hook 或插件权限，然后发起一次新对话，例如“查看当前工作目录”。
 
 {{VIEW_LLM_DATA}}
 
-上例中，Codex 和 Antigravity 的服务名分别为 `bkm-llm-pilot-codex` 和 `bkm-llm-pilot-antigravity`。可查看的字段取决于客户端提供的会话数据。
+按上例接入时，选择服务 `{{service_name}}` 即可查看 Codex 和 Antigravity 的调用链。
 
 ## 4. 了解更多
 

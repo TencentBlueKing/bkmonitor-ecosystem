@@ -96,6 +96,22 @@ test('重新安装替换旧的导出配置和 Agent 范围，保留用户策略'
   await configure(home, undefined, () => assert.equal(existsSync(path), true));
 });
 
+test('多个 Agent 共用指定服务名，重装时省略则恢复按 Agent 命名', async (t) => {
+  const { home, path } = sandbox(t);
+  const install = { ...options, agents: ['codex', 'dsh'] };
+  await configure(home, { ...install, serviceName: 'coding-assistant' }, () => {
+    const config = JSON.parse(readFileSync(path));
+    assert.equal(config.serviceName, 'coding-assistant');
+    assert.equal(config.agents.codex.enabled, true);
+    assert.equal(config.agents.dsh.enabled, true);
+  });
+  await configure(home, install, () => {
+    const config = JSON.parse(readFileSync(path));
+    assert.equal(config.serviceName, undefined);
+    assert.equal(config.serviceNamePrefix, 'bkm-llm-pilot');
+  });
+});
+
 test('安装器失败时恢复原文件，首次安装失败不遗留 Token', async (t) => {
   const { home, path } = sandbox(t);
   const fail = () => {
@@ -462,11 +478,27 @@ test('显式选择 all 时移除范围限制，保留单个客户端的采集策
   assert.equal(JSON.parse(readFileSync(path)).agents.dsh.enabled, false);
 });
 
+test('安装参数拒绝空服务名和无效 Token，错误信息不回显 Token', () => {
+  const args = ['cli.js', 'install', '--endpoint', options.endpoint, '--agents', 'codex'];
+  for (const [extra, expected] of [
+    [['--token', options.token, '--service-name', '  '], /服务名/],
+    [['--token', 'test-only invalid'], /Token/],
+  ]) {
+    const result = spawnSync(process.execPath, [...args, ...extra], { encoding: 'utf8' });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, expected);
+    assert.doesNotMatch(result.stderr, /test-only/);
+  }
+});
+
 test('配置文件和命令行参数互斥，错误信息不泄漏 Token', (t) => {
   const { path } = sandbox(t);
   for (const [body, args] of [
     ['{"token":"test-only"', []],
     [JSON.stringify(options), ['--agents', 'all']],
+    [JSON.stringify(options), ['--token', options.token]],
+    [JSON.stringify(options), ['--service-name', 'custom']],
+    [JSON.stringify({ ...options, serviceName: 42 }), []],
     [JSON.stringify({ ...options, agents: [] }), []],
   ]) {
     writeFileSync(path, body);

@@ -83,7 +83,7 @@ export function endpointUrl(value) {
   return url.href;
 }
 
-function settings(current, { endpoint, agents, token, supported }, root) {
+function settings(current, { endpoint, agents, token, serviceName, supported }, root) {
   // 探测失败时安装器默认启用未声明的 Agent，启动前先写入完整的选择范围。
   const policies = supported.map((id) => {
     const policy = { ...current.agents?.[id] };
@@ -102,6 +102,7 @@ function settings(current, { endpoint, agents, token, supported }, root) {
     enableStatusBarApp: false,
     dashboard: { ...current.dashboard, enabled: false },
     autoUpdate: { enabled: false },
+    serviceName,
     serviceNamePrefix: 'bkm-llm-pilot',
     otlpTrace: {
       endpoint,

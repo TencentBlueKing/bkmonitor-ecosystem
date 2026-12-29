@@ -28,20 +28,29 @@ async function readToken() {
 function installOptions(args) {
   const { values } = parseArgs({
     args,
-    options: { config: { type: 'string' }, endpoint: { type: 'string' }, agents: { type: 'string' } },
+    options: {
+      config: { type: 'string' },
+      endpoint: { type: 'string' },
+      token: { type: 'string' },
+      'service-name': { type: 'string' },
+      agents: { type: 'string' },
+    },
   });
-  if (values.config === undefined) {
-    const agents = values.agents === 'all' ? 'all' : values.agents?.split(',').map((id) => id.trim());
-    return { endpoint: values.endpoint, agents };
+  if (values.config !== undefined) {
+    if (Object.keys(values).length > 1) throw new Error('--config 不能与其他安装参数同时使用');
+    try {
+      return JSON.parse(readFileSync(values.config, 'utf8'));
+    } catch {
+      throw new Error('无法读取 JSON 配置文件');
+    }
   }
-  if (values.endpoint !== undefined || values.agents !== undefined) {
-    throw new Error('--config 不能与 --endpoint 或 --agents 同时使用');
-  }
-  try {
-    return JSON.parse(readFileSync(values.config, 'utf8'));
-  } catch {
-    throw new Error('无法读取 JSON 配置文件');
-  }
+  const { endpoint, token, 'service-name': serviceName, agents } = values;
+  return {
+    endpoint,
+    token,
+    serviceName,
+    agents: agents === 'all' ? agents : agents?.split(',').map((id) => id.trim()),
+  };
 }
 
 const [action, ...args] = process.argv.slice(2);
@@ -49,15 +58,18 @@ try {
   if (action === 'install') {
     const options = installOptions(args);
     const endpoint = endpointUrl(options?.endpoint);
-    const agents = options.agents;
-    const isId = (id) => typeof id === 'string' && id.trim();
-    const valid = Array.isArray(agents) && agents.length && agents.every(isId);
+    const { agents, serviceName } = options;
+    const hasText = (value) => typeof value === 'string' && value.trim();
+    const valid = Array.isArray(agents) && agents.length && agents.every(hasText);
     if (agents !== 'all' && !valid) {
       throw new Error('请指定 Agent ID 或 all');
     }
+    if (serviceName !== undefined && !hasText(serviceName)) {
+      throw new Error('服务名必须为非空字符串');
+    }
     const token = options.token ?? (await readToken());
     if (typeof token !== 'string' || !/^[!-~]+$/.test(token)) throw new Error('请提供有效的蓝鲸 APM Token');
-    await run(action, { endpoint, agents, token });
+    await run(action, { endpoint, agents, token, serviceName: serviceName?.trim() });
     console.log('采集服务已启动，请重启所选客户端并发起新对话。');
   } else if (action === 'agents' && !args.length) {
     console.log((await run(action)).join('\n'));
@@ -69,7 +81,7 @@ try {
     console.log('采集服务已卸载，本地配置和日志已保留。');
   } else {
     console.log(`bkm-llm-pilot agents
-bkm-llm-pilot install --endpoint <URL> --agents <ID,...|all>
+bkm-llm-pilot install --endpoint <URL> [--token <TOKEN>] [--service-name <NAME>] --agents <ID,...|all>
 bkm-llm-pilot install --config <file.json>
 bkm-llm-pilot status
 bkm-llm-pilot uninstall`);

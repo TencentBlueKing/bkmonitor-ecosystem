@@ -13,21 +13,24 @@
 
 执行 `install`、`agents` 和 `uninstall` 时需要访问 GitHub Releases。
 
-安装前，请确认对话、代码和工具参数可上报到蓝鲸 APM。若已有插件采集同一客户端，请先停用该插件，避免重复上报。
-
-请使用运行客户端的系统账户执行以下命令。
-
 ```shell
 npm install -g @blueking/bkm-llm-pilot
-bkm-llm-pilot agents
-```
 
-将示例地址替换为应用的 OTLP/HTTP 地址，按提示输入 Token。服务启动后，重启所选客户端并发起新对话。
+bkm-llm-pilot install \
+  --endpoint "<OTLP_ENDPOINT>" \
+  --token "<TOKEN>" \
+  --service-name "coding-assistant" \
+  --agents codex,antigravity
 
-```shell
-bkm-llm-pilot install --endpoint https://collector.example.com --agents codex,antigravity
 bkm-llm-pilot status
 ```
+
+| 配置 | 描述 | 备注 |
+| --- | --- | --- |
+| `--endpoint` | 调用链上报地址 | 国内站点请填写「`<OTLP_ENDPOINT>`」，<br />其他环境、跨云场景请按页面接入指引填写。 |
+| `--token` | 应用 Token | 替换前文提及的应用 `TOKEN` |
+| `--service-name` | 服务名（可选） | 请填写为 `coding-assistant` |
+| `--agents` | Agent 代号 | 必填。多个代号用英文逗号分隔，`all` 自动发现本机客户端。 |
 
 ## 0x02 支持的 Agent
 
@@ -69,20 +72,20 @@ bkm-llm-pilot status
 
 </details>
 
-## 0x03 配置
+## 0x03 使用配置文件
 
-重新执行 `install` 可更换应用或替换采集范围。多个代号用英文逗号分隔，使用 `--agents all` 可自动发现本机可用的客户端。
-
-也可以将以下内容保存为 `config.json`，执行 `bkm-llm-pilot install --config config.json`。
+将以下内容保存为 `config.json`，执行 `bkm-llm-pilot install --config config.json`。
 
 ```json
 {
-  "endpoint": "https://collector.example.com",
+  "endpoint": "<OTLP_ENDPOINT>",
+  "token": "<TOKEN>",
+  "serviceName": "coding-assistant",
   "agents": ["codex", "antigravity"]
 }
 ```
 
-`endpoint` 可包含 `/v1/traces`。`agents` 可填写代号数组或字符串 `"all"`。省略 `token` 时，从标准输入读取一行 Token，交互输入不回显。采集服务将 Token 明文保存在 `~/.bkm-llm-pilot/config.json` 中。
+`--config` 与命令行安装参数互斥。省略 `token` 时从标准输入读取，交互输入不回显。
 
 上报使用 gzip 压缩，通过 `x-bk-token` 请求头传递 Token。默认关闭本地面板、菜单栏和自动更新。
 
