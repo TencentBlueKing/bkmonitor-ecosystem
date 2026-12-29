@@ -182,17 +182,131 @@ test('安装和卸载都指定蓝鲸目录，卸载保留数据', (t) => {
   }
 });
 
-test('已有独立 Pilot 配置时拒绝接管，即使存在蓝鲸配置', async (t) => {
+test('迁移只合并显式启用且受支持的 Agent，重装可缩小范围', async (t) => {
+  const { home, root, cache, path } = sandbox(t);
+  const legacy = join(cache, 'config.json');
+  const current = join(cache, 'current');
+  const old = {
+    agents: {
+      codex: { enabled: true },
+      dsh: { enabled: true, captureMessageContent: false },
+      'cursor-cli': { enabled: true },
+      copilot: { enabled: false },
+      antigravity: {},
+      retired: { enabled: true },
+    },
+    userId: 'old-user',
+    otlpTrace: { endpoint: 'https://old.example.com', headers: { token: 'old-token' } },
+  };
+  const original = '\uFEFF' + JSON.stringify(old);
+  writeFileSync(legacy, original);
+  writeFileSync(current, 'legacy');
+  const calls = [];
+  await configure(home, options, (target, agents) => {
+    calls.push([target, agents]);
+    if (target === cache) {
+      assert.ok(existsSync(legacy));
+      rmSync(current);
+    }
+  });
+  assert.deepEqual(calls, [
+    [cache, undefined],
+    [root, ['codex', 'cursor-cli', 'dsh', 'cursor']],
+  ]);
+  const config = JSON.parse(readFileSync(path));
+  assert.deepEqual(
+    Object.keys(config.agents).filter((id) => config.agents[id].enabled),
+    ['codex', 'cursor', 'cursor-cli', 'dsh'],
+  );
+  assert.deepEqual(config.agents.dsh, { enabled: true });
+  assert.equal(config.userId, undefined);
+  assert.equal(config.otlpTrace.endpoint, options.endpoint);
+  assert.deepEqual(config.otlpTrace.headers, { 'x-bk-token': options.token });
+  assert.ok(!existsSync(legacy));
+  const backup = readdirSync(cache).find((entry) => entry.startsWith('backup-'));
+  assert.equal(readFileSync(join(cache, backup, 'config.json'), 'utf8'), original);
+  await configure(home, options, (_, agents) => assert.deepEqual(agents, ['codex']));
+  assert.equal(JSON.parse(readFileSync(path)).agents.dsh.enabled, false);
+});
+
+test('不恢复全局停用的采集，显式 all 保留自动发现', () => {
+  const legacy = { enabled: false, agents: { dsh: { enabled: true } } };
+  assert.deepEqual(selection(options.agents, options.supported, legacy), ['codex']);
+  assert.equal(selection('all', options.supported, { ...legacy, enabled: true }), 'all');
+});
+
+test('旧服务卸载失败时停止迁移，不把旧版本标记为蓝鲸安装', async (t) => {
   const { home, cache, path } = sandbox(t);
-  const original = join(cache, 'config.json');
-  writeFileSync(original, '{}');
-  await assert.rejects(configure(home, options, assert.fail), /冲突/);
-  assert.equal(existsSync(path), false);
+  const legacy = join(cache, 'config.json');
+  writeFileSync(legacy, '{}');
+  writeFileSync(join(cache, 'current'), 'legacy');
+  await assert.rejects(
+    configure(home, options, (target) => {
+      assert.equal(target, cache);
+      throw new Error('failed');
+    }),
+    /failed/,
+  );
+  assert.ok(!existsSync(path));
+  assert.equal(readFileSync(legacy, 'utf8'), '{}');
+});
+
+test('日志路径冲突时在卸载旧服务前退出', async (t) => {
+  const { home, cache, path } = sandbox(t);
+  writeFileSync(join(cache, 'config.json'), '{"agents":{"opencode":{"enabled":true}}}');
+  writeFileSync(join(cache, 'current'), 'legacy');
+  mkdirSync(join(cache, 'logs'));
+  writeFileSync(join(cache, 'logs/opencode'), 'other');
+  await assert.rejects(
+    configure(home, { ...options, supported: ['codex', 'opencode'] }, assert.fail),
+    /opencode/,
+  );
+  assert.ok(!existsSync(path));
+  assert.equal(readFileSync(join(cache, 'logs/opencode'), 'utf8'), 'other');
+});
+
+test('旧插件日志不进入新目录，启动失败可原样恢复后重试', async (t) => {
+  const { home, cache, root, path } = sandbox(t);
+  const legacy = join(cache, 'config.json');
+  const old = '{"agents":{"opencode":{"enabled":true}}}';
+  const dir = join(cache, 'logs/opencode');
+  const event = join(dir, 'old.jsonl');
+  const opts = { ...options, supported: ['opencode', 'codex'] };
+  writeFileSync(legacy, old);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(event, 'old');
+  await assert.rejects(
+    configure(home, opts, () => {
+      assert.ok(!existsSync(event));
+      writeFileSync(join(dir, 'new.jsonl'), 'new');
+      throw new Error('failed');
+    }),
+    /已恢复旧配置和日志/,
+  );
+  assert.equal(readFileSync(legacy, 'utf8'), old);
+  assert.equal(readFileSync(event, 'utf8'), 'old');
+  assert.equal(readFileSync(join(root, 'logs/opencode/new.jsonl'), 'utf8'), 'new');
+  assert.ok(!existsSync(path));
+  assert.ok(!readdirSync(cache).some((name) => name.startsWith('backup-')));
+  await configure(home, opts, (_, ids) => assert.deepEqual(ids, ['codex', 'opencode']));
+  assert.ok(!existsSync(event));
+});
+
+test('卸载、无效配置或非法选择不会接管旧版 Pilot', async (t) => {
+  const { home, cache, path } = sandbox(t);
+  const legacy = join(cache, 'config.json');
+  writeFileSync(legacy, '{}');
+  await assert.rejects(configure(home, undefined, assert.fail), /冲突/);
+  await assert.rejects(configure(home, { ...options, agents: ['typo'] }, assert.fail), /Agent/);
+  assert.ok(!existsSync(path));
   writeFileSync(path, '{"bkmLlmPilot":true}');
-  for (const action of [options, undefined]) {
-    await assert.rejects(configure(home, action, assert.fail), /冲突/);
+  await assert.rejects(configure(home, undefined, assert.fail), /冲突/);
+  for (const body of ['null', '[]', '{"agents":[]}', '{"token":"secret"']) {
+    writeFileSync(legacy, body);
+    await assert.rejects(configure(home, options, assert.fail), /配置/);
+    assert.equal(readFileSync(legacy, 'utf8'), body);
+    assert.equal(readFileSync(path, 'utf8'), '{"bkmLlmPilot":true}');
   }
-  assert.equal(readFileSync(original, 'utf8'), '{}');
 });
 
 test('兼容写入默认日志路径的插件，切换范围和卸载时只移除自己的链接', async (t) => {
@@ -226,8 +340,8 @@ if ($env:LOONGSUITE_PILOT_CACHE_DIR -ne $DataDir) { exit 1 }
 Set-Content -Path (Join-Path $DataDir $Action) -Value 'ok'
 `,
   );
-  runInstaller(home, script, 'package.zip', 'all');
-  runInstaller(home, script);
+  runInstaller(root, script, 'package.zip', 'all');
+  runInstaller(root, script);
   assert.ok(existsSync(join(root, 'install')));
   assert.ok(existsSync(join(root, 'uninstall')));
 });

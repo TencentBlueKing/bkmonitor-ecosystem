@@ -18,13 +18,14 @@ import {
   readFileSync,
   readlinkSync,
   renameSync,
+  rmdirSync,
   rmSync,
   symlinkSync,
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -54,11 +55,16 @@ export function agentIds(archive) {
   return [...new Set(ids)].sort();
 }
 
-export function selection(agents, supported) {
+export function selection(agents, supported, legacy) {
   if (agents === 'all') return agents;
   const ids = new Set(agents);
   if (!ids.size || [...ids].some((id) => !supported.includes(id))) {
     throw new Error('请用 bkm-llm-pilot agents 查看可用的 Agent ID');
+  }
+  if (legacy?.agents && legacy.enabled !== false) {
+    for (const id of supported) {
+      if (legacy.agents[id]?.enabled === true) ids.add(id);
+    }
   }
   if (ids.has('qoder-jetbrains') && !ids.has('qoder')) {
     throw new Error('JetBrains 插件与 Qoder IDE 共用采集器，请指定 --agents qoder,qoder-jetbrains');
@@ -161,32 +167,40 @@ function save(path, data, mode = 0o600) {
 function readConfig(path) {
   try {
     const content = readFileSync(path, 'utf8');
-    return { content, config: JSON.parse(content) };
+    const config = JSON.parse(content.replace(/^\uFEFF/, ''));
+    const isObject = (value) => value && typeof value === 'object' && !Array.isArray(value);
+    if (isObject(config) && (config.agents === undefined || isObject(config.agents))) {
+      return { content, config };
+    }
   } catch (error) {
     if (error.code === 'ENOENT') return { config: {} };
-    throw new Error('无法读取采集配置，请检查 config.json');
   }
+  throw new Error('无法读取采集配置，请检查 config.json');
 }
 
-// 这些客户端独立启动时仍向 Pilot 默认目录写日志。只连接所选客户端，不接管已有目录。
+// 这些客户端独立启动时仍向 Pilot 默认目录写日志。
+const pluginIds = ['kiro-cli', 'mimo-code', 'openclaw', 'opencode'];
+
+function ownsLink(link, target) {
+  return lstatSync(link, { throwIfNoEntry: false })?.isSymbolicLink() && readlinkSync(link) === target;
+}
+
 async function withPluginLogs(root, cache, agents, execute) {
   const added = [];
   const obsolete = [];
   try {
-    for (const id of ['kiro-cli', 'mimo-code', 'openclaw', 'opencode']) {
+    for (const id of pluginIds) {
       const selected = agents === 'all' || agents.includes(id);
       const link = join(cache, 'logs', id);
       const target = join(root, 'logs', id);
-      const owned = () =>
-        lstatSync(link, { throwIfNoEntry: false })?.isSymbolicLink() && readlinkSync(link) === target;
       const remove = () => {
-        if (owned()) unlinkSync(link);
+        if (ownsLink(link, target)) unlinkSync(link);
       };
       if (!selected) {
-        if (owned()) obsolete.push(remove);
+        if (ownsLink(link, target)) obsolete.push(remove);
         continue;
       }
-      if (owned()) continue;
+      if (ownsLink(link, target)) continue;
       if (existsSync(link)) throw new Error(`已有 ${id} 日志目录，请先解除冲突`);
       mkdirSync(join(cache, 'logs'), { recursive: true, mode: 0o700 });
       mkdirSync(target, { recursive: true, mode: 0o700 });
@@ -201,37 +215,81 @@ async function withPluginLogs(root, cache, agents, execute) {
   for (const remove of obsolete) remove();
 }
 
+function legacyConfig(cache, installing) {
+  const path = join(cache, 'config.json');
+  const file = lstatSync(path, { throwIfNoEntry: false });
+  if (
+    existsSync(join(cache, 'configs/inner/data_config.json')) ||
+    (windows && !file && existsSync(join(cache, 'current')))
+  ) {
+    throw new Error('检测到其他 LoongSuite Pilot 配置，请先解除冲突');
+  }
+  if (!file) return;
+  if (!installing) throw new Error('与旧版 Pilot 配置冲突，无法卸载');
+  const logs = lstatSync(join(cache, 'logs'), { throwIfNoEntry: false });
+  if (!file.isFile() || !lstatSync(cache).isDirectory() || (logs && !logs.isDirectory())) {
+    throw new Error('请检查旧版 Pilot 的配置和日志目录');
+  }
+  return readConfig(path).config;
+}
+
+// 默认目录仍是插件的写入路径，移走旧日志，避免把历史事件上报到新应用。
+async function backupLegacy(cache, root, execute, rollback) {
+  const dirs = pluginIds.filter((id) => {
+    const dir = join(cache, 'logs', id);
+    const stat = lstatSync(dir, { throwIfNoEntry: false });
+    if (stat?.isDirectory()) return true;
+    if (!stat || ownsLink(dir, join(root, 'logs', id))) return false;
+    throw new Error(`请检查旧版 Pilot 的 ${id} 日志目录`);
+  });
+  const backup = mkdtempSync(join(cache, 'backup-'));
+  rollback.push(() => rmdirSync(backup));
+  const move = (source, name) => {
+    const target = join(backup, name);
+    renameSync(source, target);
+    rollback.push(() => renameSync(target, source));
+  };
+  // 先用旧数据目录正常卸载，清理共享服务和客户端 Hook，保留数据。
+  if (existsSync(join(cache, 'current'))) await execute(cache);
+  for (const id of dirs) move(join(cache, 'logs', id), id);
+  move(join(cache, 'config.json'), 'config.json');
+  return backup;
+}
+
 export async function configure(home, options, execute) {
   const root = join(home, dataDir);
   const path = join(root, 'config.json');
-  // Unix 安装器固定在默认目录写入版本指针。各平台仍共用服务名。
   const cache = join(home, pilotDir);
+  const legacy = legacyConfig(cache, Boolean(options));
+  // Unix 安装器固定在默认目录写入版本指针。各平台仍共用服务名。
   const current = join(windows ? root : cache, 'current');
-  const conflicts = ['config.json', 'configs/inner/data_config.json'];
-  if (windows) conflicts.push('current');
-  if (conflicts.some((name) => existsSync(join(cache, name)))) {
-    throw new Error('检测到其他 LoongSuite Pilot 配置，请先解除冲突');
-  }
   const { content, config } = readConfig(path);
-  const existing = content !== undefined || existsSync(current);
-  if ((existing || !options) && config?.bkmLlmPilot !== true) {
+  const existing = content !== undefined || ((windows || !legacy) && existsSync(current));
+  if ((existing || !options) && config.bkmLlmPilot !== true) {
     throw new Error('仅管理由 bkm-llm-pilot 创建的配置');
   }
-  if (!options) return withPluginLogs(root, cache, [], execute);
+  if (!options) return withPluginLogs(root, cache, [], () => execute(root));
 
+  const agents = selection(options.agents, options.supported, legacy);
   // 安装器会合并配置并立即启动服务，首次启动前就要写入导出策略。
   mkdirSync(root, { recursive: true, mode: 0o700 });
   const saveConfig = (value) => save(path, `${JSON.stringify(value, null, 2)}\n`);
-  saveConfig(settings(config, options, root));
+  saveConfig(settings(config, { ...options, agents }, root));
+  const rollback = [];
+  let backup;
   try {
-    await withPluginLogs(root, cache, options.agents, execute);
+    if (legacy) backup = await backupLegacy(cache, root, execute, rollback);
+    await withPluginLogs(root, cache, agents, () => execute(root, agents));
   } catch (error) {
     // 首次部署可能已写入版本指针。保留归属标记，以便重试或卸载。
     if (content !== undefined) save(path, content);
-    else if (existsSync(current)) saveConfig({ bkmLlmPilot: true, enabled: false });
+    else if ((!legacy || backup) && existsSync(current)) saveConfig({ bkmLlmPilot: true, enabled: false });
     else rmSync(path, { force: true });
+    for (const restore of rollback.reverse()) restore();
+    if (backup) throw new Error(`已恢复旧配置和日志。${error.message}`, { cause: error });
     throw error;
   }
+  if (backup) console.log(`采集范围为 ${agents}，旧版 Pilot 配置已备份到 ${backup}`);
 }
 
 // Unix 安装器可能在服务启动失败时仍返回 0。
@@ -266,15 +324,14 @@ exec "$HOME/${pilotDir}/bin/loongsuite-pilot" "$@"
   execFileSync(launcher, ['start'], { stdio: 'ignore', env: { ...process.env, HOME: home } });
 }
 
-export function runInstaller(home, script, archive, agents) {
-  const root = join(home, dataDir);
+export function runInstaller(root, script, archive, agents) {
   const [program, ...args] = command(windows, script, root, archive, agents);
   // Windows 卸载会清空独立的缓存目录，不能让它指向其他安装的默认目录。
   const env = { ...process.env, LOONGSUITE_PILOT_DATA_DIR: root };
   if (windows) env.LOONGSUITE_PILOT_CACHE_DIR = root;
   try {
     execFileSync(program, args, { stdio: 'ignore', env });
-    if (archive && !windows) startUnixService(home);
+    if (archive && !windows) startUnixService(dirname(root));
   } catch (error) {
     throw new Error(`采集服务${archive ? '安装' : '卸载'}失败（${error.code || error.status}）`);
   }
@@ -294,23 +351,20 @@ export async function run(action, options, home = homedir()) {
   }
   const dir = mkdtempSync(join(tmpdir(), 'bkm-llm-pilot-'));
   try {
-    const installer = windows ? 'installer.ps1' : 'installer.sh';
-    if (action === 'uninstall') {
-      const script = await download(dir, installer);
-      await configure(home, undefined, () => runInstaller(home, script));
-      return;
+    let archive;
+    let install;
+    if (action !== 'uninstall') {
+      archive = await download(dir, windows ? 'loongsuite-pilot.zip' : 'loongsuite-pilot.tar.gz');
+      const supported = agentIds(archive);
+      if (action === 'agents') return supported;
+      install = { ...options, supported };
     }
-
-    const archive = await download(dir, windows ? 'loongsuite-pilot.zip' : 'loongsuite-pilot.tar.gz');
-    const supported = agentIds(archive);
-    if (action === 'agents') return supported;
-
-    const agents = selection(options.agents, supported);
-    const script = await download(dir, installer);
-    await configure(home, { ...options, agents, supported }, async () => {
+    const script = await download(dir, windows ? 'installer.ps1' : 'installer.sh');
+    await configure(home, install, async (target, agents) => {
+      if (!agents) return runInstaller(target, script);
       const started = Date.now();
-      runInstaller(home, script, archive, agents);
-      await waitForPilot(root, started);
+      runInstaller(target, script, archive, agents);
+      await waitForPilot(target, started);
     });
   } finally {
     rmSync(dir, { recursive: true, force: true });

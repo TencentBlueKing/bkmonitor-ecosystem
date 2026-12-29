@@ -68,6 +68,8 @@ Cursor 的 IDE 和 CLI 共用 Hook，指定任一 ID 会同时启用两者。
 
 ### 2.2 安装和配置
 
+如果已有 `~/.loongsuite-pilot/config.json`，`install` 会替换旧服务，将其中明确启用且仍受支持的 Agent 与本次选择合并。旧配置备份在 `~/.loongsuite-pilot/backup-*/`，上报地址和 Token 使用本次输入的值。
+
 请用运行客户端的系统账户执行以下命令，接入 Codex 和 Antigravity 桌面端。将示例地址替换为应用的 OTLP/HTTP 地址，按提示输入 Token。
 
 ```shell

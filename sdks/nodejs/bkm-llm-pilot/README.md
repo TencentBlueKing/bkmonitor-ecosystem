@@ -13,6 +13,8 @@ npm install -g @blueking/bkm-llm-pilot
 bkm-llm-pilot agents
 ```
 
+如果已有 `~/.loongsuite-pilot/config.json`，`install` 会替换旧服务，将其中明确启用且仍受支持的 Agent 与本次选择合并。旧配置备份在 `~/.loongsuite-pilot/backup-*/`，上报地址和 Token 使用本次输入的值。
+
 将示例地址替换为应用的 OTLP/HTTP 地址，按提示输入 Token。服务启动后，重启所选客户端并发起新对话。
 
 ```shell
