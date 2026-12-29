@@ -43,7 +43,9 @@ export function agentIds(archive) {
   const entries = execFileSync(tar, ['-tf', archive], { encoding: 'utf8' });
   const ids = [...entries.matchAll(/^[^/]+\/agents\.d\/([^/\r\n]+)\.json\r?$/gm)].map((match) => match[1]);
   if (!ids.length) throw new Error('未找到可用的 Agent 定义');
-  return ids.sort();
+  // 这两个监听器由运行时单独注册，没有 agents.d 文件。漏写时会默认启用。
+  ids.push('codebuddy-ide-intl', 'wukong');
+  return [...new Set(ids)].sort();
 }
 
 export function selection(agents, supported) {
@@ -51,6 +53,9 @@ export function selection(agents, supported) {
   const ids = new Set(agents);
   if (!ids.size || [...ids].some((id) => !supported.includes(id))) {
     throw new Error('请用 bkm-llm-pilot agents 查看可用的 Agent ID');
+  }
+  if (ids.has('qoder-jetbrains') && !ids.has('qoder')) {
+    throw new Error('JetBrains 插件与 Qoder IDE 共用采集器，请指定 --agents qoder,qoder-jetbrains');
   }
   // Cursor 桌面端和 CLI 共用一组 Hook。
   if (ids.has('cursor-cli') || ids.has('cursor')) ids.add('cursor').add('cursor-cli');
@@ -77,6 +82,7 @@ function settings(current, { endpoint, agents, token, supported }) {
   return {
     ...current,
     bkmLlmPilot: true,
+    enabled: true,
     agents: Object.fromEntries(policies),
     collectLog: true,
     collectTrace: true,
@@ -151,10 +157,11 @@ function readConfig(path) {
   }
 }
 
-export function configure(root, options, execute) {
+export async function configure(root, options, execute) {
   const path = join(root, 'config.json');
+  const current = join(root, 'current');
   const { content, config } = readConfig(path);
-  const existing = content !== undefined || existsSync(join(root, 'current'));
+  const existing = content !== undefined || existsSync(current);
   if ((existing || !options) && config?.bkmLlmPilot !== true) {
     throw new Error('仅管理由 bkm-llm-pilot 创建的配置');
   }
@@ -162,18 +169,21 @@ export function configure(root, options, execute) {
 
   // 安装器会合并配置并立即启动服务，首次启动前就要写入导出策略。
   mkdirSync(root, { recursive: true, mode: 0o700 });
-  save(path, `${JSON.stringify(settings(config, options), null, 2)}\n`);
+  const saveConfig = (value) => save(path, `${JSON.stringify(value, null, 2)}\n`);
+  saveConfig(settings(config, options));
   try {
-    execute();
+    await execute();
     // 安装器会回填默认目录，无需将它固化到配置中。
     const installed = readConfig(path).config;
     if (installed.dataDir === root) {
       delete installed.dataDir;
-      save(path, `${JSON.stringify(installed, null, 2)}\n`);
+      saveConfig(installed);
     }
   } catch (error) {
-    if (content === undefined) rmSync(path, { force: true });
-    else save(path, content);
+    // 首次部署可能已写入版本指针。保留归属标记，以便重试或卸载。
+    if (content !== undefined) save(path, content);
+    else if (existsSync(current)) saveConfig({ bkmLlmPilot: true, enabled: false });
+    else rmSync(path, { force: true });
     throw error;
   }
 }
@@ -196,10 +206,19 @@ export async function waitForPilot(root, started, attempts = 20) {
   throw new Error('未检测到采集服务的运行心跳，请重新安装');
 }
 
+function runInstaller(script, archive, agents) {
+  const [program, ...args] = command(windows, script, archive, agents);
+  try {
+    execFileSync(program, args, { stdio: 'ignore' });
+  } catch (error) {
+    throw new Error(`采集服务${archive ? '安装' : '卸载'}失败（${error.code || error.status}）`);
+  }
+}
+
 export async function run(action, options, root = rootDir) {
   if (action === 'status') {
     const { config } = readConfig(join(root, 'config.json'));
-    if (config?.bkmLlmPilot !== true) throw new Error('未安装采集服务');
+    if (config?.bkmLlmPilot !== true || config.enabled === false) throw new Error('采集服务未启用');
     return waitForPilot(root, Date.now() - 90_000, 1);
   }
   const overrides = /^(AGENT_DATA_COLLECTION_CONFIG$|HTTP_REPORT_URL$|LOONGSUITE_(PILOT|SLS)_)/i;
@@ -209,24 +228,24 @@ export async function run(action, options, root = rootDir) {
   }
   const dir = mkdtempSync(join(tmpdir(), 'bkm-llm-pilot-'));
   try {
-    const name = windows ? 'loongsuite-pilot.zip' : 'loongsuite-pilot.tar.gz';
-    const archive = action === 'uninstall' ? undefined : await download(dir, name);
-    if (archive) {
-      const supported = agentIds(archive);
-      if (action === 'agents') return supported;
-      options = { ...options, agents: selection(options.agents, supported), supported };
+    const installer = windows ? 'installer.ps1' : 'installer.sh';
+    if (action === 'uninstall') {
+      const script = await download(dir, installer);
+      await configure(root, undefined, () => runInstaller(script));
+      return;
     }
-    const script = await download(dir, windows ? 'installer.ps1' : 'installer.sh');
-    const [program, ...args] = command(windows, script, archive, options?.agents);
-    const started = Date.now();
-    configure(root, options, () => {
-      try {
-        execFileSync(program, args, { stdio: 'ignore' });
-      } catch (error) {
-        throw new Error(`采集服务${options ? '安装' : '卸载'}失败（${error.code || error.status}）`);
-      }
+
+    const archive = await download(dir, windows ? 'loongsuite-pilot.zip' : 'loongsuite-pilot.tar.gz');
+    const supported = agentIds(archive);
+    if (action === 'agents') return supported;
+
+    const agents = selection(options.agents, supported);
+    const script = await download(dir, installer);
+    await configure(root, { ...options, agents, supported }, async () => {
+      const started = Date.now();
+      runInstaller(script, archive, agents);
+      await waitForPilot(root, started);
     });
-    if (options) await waitForPilot(root, started);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

@@ -46,13 +46,13 @@ function sandbox(t) {
   return { root, path: join(root, 'config.json') };
 }
 
-test('首次启动前写入蓝鲸导出策略，未选中的 Agent 默认关闭', (t) => {
+test('首次启动前写入蓝鲸导出策略，未选中的 Agent 默认关闭', async (t) => {
   const { root, path } = sandbox(t);
   const agents = selection(
     ['codex', 'cursor', 'dsh', 'hermes-agent', 'antigravity', 'cursor'],
     options.supported,
   );
-  configure(root, { ...options, agents }, () => {
+  await configure(root, { ...options, agents }, () => {
     const c = JSON.parse(readFileSync(path));
     assert.equal(c.collectLog, true);
     assert.equal(c.collectTrace, true);
@@ -75,40 +75,62 @@ test('首次启动前写入蓝鲸导出策略，未选中的 Agent 默认关闭'
   });
 });
 
-test('重新安装替换旧的导出配置和 Agent 范围，保留用户策略', (t) => {
+test('重新安装替换旧的导出配置和 Agent 范围，保留用户策略', async (t) => {
   const { root, path } = sandbox(t);
   const agents = { dsh: { enabled: true, captureMessageContent: false } };
   writeFileSync(
     path,
     JSON.stringify({ bkmLlmPilot: true, userId: 'demo', agents, otlpTrace: { headers: { old: 'value' } } }),
   );
-  configure(root, options, () => {});
+  await configure(root, options, () => {});
   const config = JSON.parse(readFileSync(path));
   assert.equal(config.userId, 'demo');
   assert.deepEqual(config.agents.dsh, { enabled: false, captureMessageContent: false });
   assert.deepEqual(config.otlpTrace.headers, { 'x-bk-token': options.token });
-  configure(root, undefined, () => assert.equal(existsSync(path), true));
+  await configure(root, undefined, () => assert.equal(existsSync(path), true));
 });
 
-test('安装器失败时恢复原文件，首次安装失败不遗留 Token', (t) => {
+test('安装器失败时恢复原文件，首次安装失败不遗留 Token', async (t) => {
   const { root, path } = sandbox(t);
   const fail = () => {
     throw new Error('failed');
   };
-  assert.throws(() => configure(root, options, fail), /failed/);
+  await assert.rejects(configure(root, options, fail), /failed/);
   assert.equal(existsSync(path), false);
   const old = '{"bkmLlmPilot":true}\n';
   writeFileSync(path, old);
-  assert.throws(() => configure(root, options, fail), /failed/);
+  await assert.rejects(configure(root, options, fail), /failed/);
   assert.equal(readFileSync(path, 'utf8'), old);
 });
 
-test('拒绝覆盖或卸载独立安装及损坏的配置', (t) => {
+test('首次部署后启动失败仍可重试和卸载，不保留 Token', async (t) => {
   const { root, path } = sandbox(t);
+  const current = join(root, 'current');
+  const start = () => {
+    writeFileSync(current, 'managed');
+    return waitForPilot(root, Date.now(), 1);
+  };
+  await assert.rejects(configure(root, options, start), /心跳/);
+  assert.deepEqual(JSON.parse(readFileSync(path)), { bkmLlmPilot: true, enabled: false });
+  await assert.rejects(run('status', undefined, root), /未启用/);
+  const uninstall = t.mock.fn();
+  await configure(root, undefined, uninstall);
+  assert.equal(uninstall.mock.callCount(), 1);
+  await configure(root, options, () => {});
+  const config = JSON.parse(readFileSync(path));
+  assert.equal(config.enabled, true);
+  assert.equal(config.otlpTrace.headers['x-bk-token'], options.token);
+});
+
+test('拒绝覆盖或卸载独立安装及损坏的配置', async (t) => {
+  const { root, path } = sandbox(t);
+  writeFileSync(join(root, 'current'), 'independent');
+  await assert.rejects(configure(root, options, assert.fail), /仅管理/);
+  rmSync(join(root, 'current'));
   for (const content of ['{}', 'null', '{"token":"secret"']) {
     writeFileSync(path, content);
     for (const action of [options, undefined]) {
-      assert.throws(() => configure(root, action, assert.fail), /配置/);
+      await assert.rejects(configure(root, action, assert.fail), /配置/);
       assert.equal(readFileSync(path, 'utf8'), content);
     }
   }
@@ -130,6 +152,12 @@ test('拒绝错误地址、未知 Agent 和空 Token', () => {
   );
   assert.equal(result.status, 1);
   assert.match(result.stderr, /Token/);
+});
+
+test('Qoder 的 JetBrains 插件需要显式选择共用的采集器', () => {
+  const supported = ['qoder', 'qoder-jetbrains'];
+  assert.throws(() => selection(['qoder-jetbrains'], supported), /--agents qoder,qoder-jetbrains/);
+  assert.deepEqual(selection(supported, supported), supported);
 });
 
 test('安装器按平台传入本地包路径，卸载保留数据', () => {
@@ -192,24 +220,40 @@ test('额外的托管配置可能改变上报目标，安装前拒绝执行', as
   assert.equal(existsSync(path), false);
 });
 
-test('从发行包发现新增的 Agent，忽略其他目录的文件', (t) => {
-  const { root } = sandbox(t);
+function packageAgents(root) {
   const dir = join(root, 'package', 'agents.d');
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(root, 'package', 'package.json'), '{}');
-  for (const id of ['new-client', 'codex']) writeFileSync(join(dir, `${id}.json`), JSON.stringify({ id }));
+  for (const id of ['new-client', 'codex', 'codebuddy-ide']) {
+    writeFileSync(join(dir, `${id}.json`), JSON.stringify({ id }));
+  }
   const archive = join(root, 'agents.tar');
   execFileSync('tar', ['-cf', 'agents.tar', 'package'], { cwd: root });
-  const supported = agentIds(archive);
-  assert.deepEqual(supported, ['codex', 'new-client']);
+  return agentIds(archive);
+}
+
+test('从发行包发现新增的 Agent，忽略其他目录的文件', (t) => {
+  const supported = packageAgents(sandbox(t).root);
+  assert.deepEqual(supported, ['codebuddy-ide', 'codebuddy-ide-intl', 'codex', 'new-client', 'wukong']);
   assert.deepEqual(selection(['new-client'], supported), ['new-client']);
 });
 
-test('显式选择 all 时移除范围限制，保留单个客户端的采集策略', (t) => {
+test('从 all 切回 Codex 时关闭没有独立定义文件的监听器', async (t) => {
+  const { root, path } = sandbox(t);
+  const supported = packageAgents(root);
+  for (const agents of ['all', ['codex'], ['codebuddy-ide-intl', 'wukong']]) {
+    await configure(root, { ...options, supported, agents: selection(agents, supported) }, () => {});
+    const config = JSON.parse(readFileSync(path));
+    const enabled = supported.filter((id) => config.agents[id]?.enabled !== false);
+    assert.deepEqual(enabled, agents === 'all' ? supported : agents);
+  }
+});
+
+test('显式选择 all 时移除范围限制，保留单个客户端的采集策略', async (t) => {
   const { root, path } = sandbox(t);
   const agents = { dsh: { enabled: false, captureMessageContent: false } };
   writeFileSync(path, JSON.stringify({ bkmLlmPilot: true, agents }));
-  configure(root, { ...options, agents: selection('all', options.supported) }, () => {
+  await configure(root, { ...options, agents: selection('all', options.supported) }, () => {
     const config = JSON.parse(readFileSync(path));
     assert.deepEqual(config.agents.dsh, { captureMessageContent: false });
     writeFileSync(path, JSON.stringify({ ...config, dataDir: root }));
@@ -217,7 +261,7 @@ test('显式选择 all 时移除范围限制，保留单个客户端的采集策
   assert.equal(JSON.parse(readFileSync(path)).dataDir, undefined);
   assert.equal(command(true, 'setup', 'package.zip', 'all').at(-1), '-AllAgents');
   assert.equal(command(false, 'setup', 'package.tar.gz', 'all').at(-1), '--all-agents');
-  configure(root, options, () => {});
+  await configure(root, options, () => {});
   assert.equal(JSON.parse(readFileSync(path)).agents.dsh.enabled, false);
 });
 

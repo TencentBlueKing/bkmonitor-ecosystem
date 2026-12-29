@@ -1,16 +1,52 @@
 # 本机 Agent（LLM Pilot）接入
 
-本指南介绍如何通过 `@blueking/bkm-llm-pilot` 将本机 Agent 的会话、模型调用和工具调用上报到蓝鲸应用性能监控（APM）。一次安装即可接入多个客户端。
+通过 `@blueking/bkm-llm-pilot` 一次接入多个本机 Agent，将会话、模型调用和工具调用上报到蓝鲸应用性能监控（APM）。
 
 ## 1. 前置准备
 
-### 1.1 术语介绍
+### 1.1 支持的 Agent
 
-{{TERM_INTRO}}
+使用 `--agents` 指定表中的 ID。✅ 表示支持采集，❌ 表示暂不支持或尚未验证。客户端和采集服务都在 WSL 中运行时，请查看 Linux 列。
+
+| Agent / 客户端 | macOS | Linux | Windows |
+| --- | :---: | :---: | :---: |
+| **WorkBuddy** 国内版 `workbuddy`、国际版 `workbuddy-ai` | ✅ | ✅ | ✅ |
+| **CodeBuddy IDE** 国内版 `codebuddy-ide`、国际版 `codebuddy-ide-intl` | ✅ | ❌ | ❌ |
+| Codex CLI、桌面端、IDE 扩展 `codex` | ✅ | ✅ | ✅ |
+| Claude Code CLI `claude-code` | ✅ | ✅ | ✅ |
+| Cursor IDE `cursor`、CLI `cursor-cli` | ✅ | ✅ | ✅ |
+| Antigravity App 和 IDE `antigravity`、CLI `antigravity-cli` | ✅ | ✅ | ✅ |
+| DeepSeek Harness `dsh` | ✅ | ✅ | ✅ |
+| GitHub Copilot CLI `copilot` | ✅ | ✅ | ✅ |
+| OpenCode `opencode` | ✅ | ✅ | ✅ |
+
+<details>
+<summary>查看其他 Agent</summary>
+
+| Agent / 客户端 | macOS | Linux | Windows |
+| --- | :---: | :---: | :---: |
+| Doubao App `doubao`、Work `doubao-work` | ✅ | ❌ | ✅ |
+| Grok Build `grok-build` | ✅ | ✅ | ✅ |
+| Hermes Agent `hermes-agent` | ✅ | ✅ | ✅ |
+| Kiro CLI `kiro-cli` | ✅ | ✅ | ❌ |
+| MiMo Code `mimo-code` | ✅ | ✅ | ✅ |
+| OpenClaw `openclaw` | ✅ | ✅ | ✅ |
+| Pi Coding Agent `pi-coding-agent` | ✅ | ✅ | ✅ |
+| Qoder IDE、CLI、桌面端 `qoder`、`qoder-cn`<br />Work `qoder-work`、`qoder-work-cn`<br />JetBrains 插件 `qoder-jetbrains` | ✅ | ✅ | [a] 其他客户端 ✅<br />[b] JetBrains ❌ |
+| Qwen Code CLI `qwen-code-cli`、Work 国内版 `qwen-work-cn` | ✅ | ✅ | ✅ |
+| TRAE 国内版 IDE `trae-cn`、trae-agent CLI `trae-agent` | ✅ | ✅ | ✅ |
+| Wukong `wukong` | ✅ | ✅ | ❌ |
+
+- Qoder 的 JetBrains 插件与 IDE 共用采集器，请同时指定 `--agents qoder,qoder-jetbrains`。
+- 如果在接入后才安装 `trae-cli`，请重新执行 `install`。
+
+</details>
+
+Cursor 的 IDE 和 CLI 共用 Hook，指定任一 ID 会同时启用两者。
 
 ### 1.2 检查运行环境
 
-准备 Node.js `22.13+`、npm 和 tar。安装、查看支持列表和卸载时需要访问 GitHub Releases。
+准备 Node.js `22.13+`、npm 和 tar。macOS 和 Linux 还需 Bash 和 curl。安装、查看支持列表和卸载时需要访问 GitHub Releases。
 
 采集内容可能包含对话、代码和工具参数。请确认这些数据允许上报，并停用同一客户端的旧采集插件，避免重复上报。
 
@@ -20,47 +56,27 @@
 
 {{APPLICATION_SET_UP}}
 
-### 2.2 安装命令行工具
+### 2.2 安装和配置
 
-使用运行客户端的系统账户安装，查看当前版本支持的全部 Agent ID。
+请用运行客户端的系统账户执行以下命令，接入 Codex 和 Antigravity 桌面端。将示例地址替换为应用的 OTLP/HTTP 地址，按提示输入 Token。
 
 ```shell
 npm install -g @blueking/bkm-llm-pilot
-bkm-llm-pilot agents
-```
-
-### 2.3 选择客户端
-
-以下命令接入 Codex 和 Antigravity 桌面端。将上报地址替换为应用的 OTLP/HTTP 地址，按提示输入 Token。终端不会回显 Token。
-
-```shell
 bkm-llm-pilot install --endpoint "{{access_config.otlp.http_endpoint}}" --agents codex,antigravity
+bkm-llm-pilot status
 ```
 
-## 3. 调整采集范围
+重新执行 `install` 会替换上次的选择。多个 ID 用英文逗号分隔，使用 `--agents all` 可自动发现本机可用的客户端。
 
-重新执行安装命令时，`--agents` 会替换上一次的选择。多个 ID 用英文逗号分隔，完整列表以 `bkm-llm-pilot agents` 的输出为准。
+## 3. 验证上报
 
-| 接入场景 | 参数示例 | 说明 |
-| --- | --- | --- |
-| 按需选择 | `--agents claude-code,opencode` | 仅采集 Claude Code 和 OpenCode。 |
-| 区分桌面端和命令行 | `--agents antigravity-cli` | 仅采集 Antigravity 命令行，桌面端使用 `antigravity`。 |
-| 共用 Hook | `--agents cursor` | Cursor 桌面端和命令行同时启用，指定 `cursor-cli` 效果相同。 |
-| 自动发现 | `--agents all` | 接入当前及后续安装的所有受支持客户端。 |
-
-## 4. 快速体验
-
-### 4.1 发起新对话
-
-执行 `bkm-llm-pilot status` 确认采集服务正在运行。重启所选客户端，按提示确认 Hook 或插件权限，然后发起一次新对话，例如“查看当前工作目录”。
-
-### 4.2 查看数据
+重启所选客户端，按提示确认 Hook 或插件权限，然后发起一次新对话，例如“查看当前工作目录”。
 
 {{VIEW_LLM_DATA}}
 
 上例中，Codex 和 Antigravity 的服务名分别为 `bkm-llm-pilot-codex` 和 `bkm-llm-pilot-antigravity`。可查看的字段取决于客户端提供的会话数据。
 
-## 5. 了解更多
+## 4. 了解更多
 
 {{LEARN_MORE}}
 * <a href="{{ECOSYSTEM_CODE_ROOT_URL}}/sdks/nodejs/bkm-llm-pilot/README.md" target="_blank">LLM Pilot 使用说明</a>，了解配置文件、调整采集范围和卸载方法。
