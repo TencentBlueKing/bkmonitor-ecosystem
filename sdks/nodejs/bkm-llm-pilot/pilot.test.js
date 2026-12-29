@@ -30,6 +30,8 @@ import {
   endpointUrl,
   selection,
   run,
+  runInstaller,
+  startUnixService,
   waitForPilot,
 } from './pilot.js';
 
@@ -41,18 +43,22 @@ const options = {
 };
 
 function sandbox(t) {
-  const root = mkdtempSync(join(tmpdir(), 'pilot test-'));
-  t.after(() => rmSync(root, { force: true, recursive: true }));
-  return { root, path: join(root, 'config.json') };
+  const home = mkdtempSync(join(tmpdir(), 'pilot test-'));
+  t.after(() => rmSync(home, { force: true, recursive: true }));
+  const root = join(home, '.bkm-llm-pilot');
+  const cache = join(home, '.loongsuite-pilot');
+  mkdirSync(root);
+  mkdirSync(cache);
+  return { home, root, cache, path: join(root, 'config.json') };
 }
 
 test('首次启动前写入蓝鲸导出策略，未选中的 Agent 默认关闭', async (t) => {
-  const { root, path } = sandbox(t);
+  const { home, path } = sandbox(t);
   const agents = selection(
     ['codex', 'cursor', 'dsh', 'hermes-agent', 'antigravity', 'cursor'],
     options.supported,
   );
-  await configure(root, { ...options, agents }, () => {
+  await configure(home, { ...options, agents }, () => {
     const c = JSON.parse(readFileSync(path));
     assert.equal(c.collectLog, true);
     assert.equal(c.collectTrace, true);
@@ -76,61 +82,61 @@ test('首次启动前写入蓝鲸导出策略，未选中的 Agent 默认关闭'
 });
 
 test('重新安装替换旧的导出配置和 Agent 范围，保留用户策略', async (t) => {
-  const { root, path } = sandbox(t);
+  const { home, path } = sandbox(t);
   const agents = { dsh: { enabled: true, captureMessageContent: false } };
   writeFileSync(
     path,
     JSON.stringify({ bkmLlmPilot: true, userId: 'demo', agents, otlpTrace: { headers: { old: 'value' } } }),
   );
-  await configure(root, options, () => {});
+  await configure(home, options, () => {});
   const config = JSON.parse(readFileSync(path));
   assert.equal(config.userId, 'demo');
   assert.deepEqual(config.agents.dsh, { enabled: false, captureMessageContent: false });
   assert.deepEqual(config.otlpTrace.headers, { 'x-bk-token': options.token });
-  await configure(root, undefined, () => assert.equal(existsSync(path), true));
+  await configure(home, undefined, () => assert.equal(existsSync(path), true));
 });
 
 test('安装器失败时恢复原文件，首次安装失败不遗留 Token', async (t) => {
-  const { root, path } = sandbox(t);
+  const { home, path } = sandbox(t);
   const fail = () => {
     throw new Error('failed');
   };
-  await assert.rejects(configure(root, options, fail), /failed/);
+  await assert.rejects(configure(home, options, fail), /failed/);
   assert.equal(existsSync(path), false);
   const old = '{"bkmLlmPilot":true}\n';
   writeFileSync(path, old);
-  await assert.rejects(configure(root, options, fail), /failed/);
+  await assert.rejects(configure(home, options, fail), /failed/);
   assert.equal(readFileSync(path, 'utf8'), old);
 });
 
 test('首次部署后启动失败仍可重试和卸载，不保留 Token', async (t) => {
-  const { root, path } = sandbox(t);
-  const current = join(root, 'current');
+  const { home, root, cache, path } = sandbox(t);
+  const current = join(process.platform === 'win32' ? root : cache, 'current');
   const start = () => {
     writeFileSync(current, 'managed');
     return waitForPilot(root, Date.now(), 1);
   };
-  await assert.rejects(configure(root, options, start), /心跳/);
+  await assert.rejects(configure(home, options, start), /心跳/);
   assert.deepEqual(JSON.parse(readFileSync(path)), { bkmLlmPilot: true, enabled: false });
-  await assert.rejects(run('status', undefined, root), /未启用/);
+  await assert.rejects(run('status', undefined, home), /未启用/);
   const uninstall = t.mock.fn();
-  await configure(root, undefined, uninstall);
+  await configure(home, undefined, uninstall);
   assert.equal(uninstall.mock.callCount(), 1);
-  await configure(root, options, () => {});
+  await configure(home, options, () => {});
   const config = JSON.parse(readFileSync(path));
   assert.equal(config.enabled, true);
   assert.equal(config.otlpTrace.headers['x-bk-token'], options.token);
 });
 
 test('拒绝覆盖或卸载独立安装及损坏的配置', async (t) => {
-  const { root, path } = sandbox(t);
-  writeFileSync(join(root, 'current'), 'independent');
-  await assert.rejects(configure(root, options, assert.fail), /仅管理/);
-  rmSync(join(root, 'current'));
+  const { home, cache, path } = sandbox(t);
+  writeFileSync(join(cache, 'current'), 'independent');
+  await assert.rejects(configure(home, options, assert.fail), /仅管理|冲突/);
+  rmSync(join(cache, 'current'));
   for (const content of ['{}', 'null', '{"token":"secret"']) {
     writeFileSync(path, content);
     for (const action of [options, undefined]) {
-      await assert.rejects(configure(root, action, assert.fail), /配置/);
+      await assert.rejects(configure(home, action, assert.fail), /配置/);
       assert.equal(readFileSync(path, 'utf8'), content);
     }
   }
@@ -160,13 +166,90 @@ test('Qoder 的 JetBrains 插件需要显式选择共用的采集器', () => {
   assert.deepEqual(selection(supported, supported), supported);
 });
 
-test('安装器按平台传入本地包路径，卸载保留数据', () => {
-  const file = join(tmpdir(), 'pilot test', 'archive');
-  const unix = command(false, 'installer.sh', file, ['codex']);
-  assert.match(unix[unix.indexOf('--package-url') + 1], /^file:.*pilot%20test\/archive$/);
-  const win = command(true, 'installer.ps1', file, ['codex']);
-  assert.equal(win[win.indexOf('-PackageUrl') + 1], file);
-  for (const windows of [true, false]) assert.equal(command(windows, 'installer').at(-1), 'uninstall');
+test('安装和卸载都指定蓝鲸目录，卸载保留数据', (t) => {
+  const { root } = sandbox(t);
+  const file = join(root, 'archive');
+  for (const windows of [true, false]) {
+    const args = command(windows, 'installer', root, file, ['codex']);
+    const flag = windows ? '-DataDir' : '--data-dir';
+    assert.equal(args[args.indexOf(flag) + 1], root);
+    assert.deepEqual(command(windows, 'installer', root).slice(-3), ['uninstall', flag, root]);
+    if (windows) assert.equal(args[args.indexOf('-PackageUrl') + 1], file);
+    else {
+      assert.match(args[args.indexOf('--package-url') + 1], /^file:.*pilot%20test.*archive$/);
+      assert.ok(args.includes('--no-start'));
+    }
+  }
+});
+
+test('已有独立 Pilot 配置时拒绝接管，即使存在蓝鲸配置', async (t) => {
+  const { home, cache, path } = sandbox(t);
+  const original = join(cache, 'config.json');
+  writeFileSync(original, '{}');
+  await assert.rejects(configure(home, options, assert.fail), /冲突/);
+  assert.equal(existsSync(path), false);
+  writeFileSync(path, '{"bkmLlmPilot":true}');
+  for (const action of [options, undefined]) {
+    await assert.rejects(configure(home, action, assert.fail), /冲突/);
+  }
+  assert.equal(readFileSync(original, 'utf8'), '{}');
+});
+
+test('兼容写入默认日志路径的插件，切换范围和卸载时只移除自己的链接', async (t) => {
+  const { home, root, cache } = sandbox(t);
+  const plugin = join(cache, 'logs/opencode');
+  const own = join(root, 'logs/opencode');
+  const foreign = join(cache, 'logs/openclaw');
+  const opts = { ...options, agents: ['opencode'], supported: ['opencode', 'openclaw', 'codex'] };
+  mkdirSync(foreign, { recursive: true });
+  await configure(home, opts, () => {});
+  writeFileSync(join(plugin, 'event.jsonl'), '{}');
+  assert.equal(readFileSync(join(own, 'event.jsonl'), 'utf8'), '{}');
+  await assert.rejects(configure(home, { ...opts, agents: 'all' }, assert.fail), /openclaw/);
+  assert.ok(!existsSync(join(cache, 'logs/mimo-code')));
+  await configure(home, options, () => {});
+  assert.ok(!existsSync(plugin));
+  await configure(home, opts, () => {});
+  await configure(home, undefined, () => {});
+  assert.ok(!existsSync(plugin));
+  assert.ok(existsSync(foreign));
+  assert.ok(existsSync(join(own, 'event.jsonl')));
+});
+
+test('Windows 安装和卸载共用蓝鲸缓存目录', { skip: process.platform !== 'win32' }, (t) => {
+  const { home, root } = sandbox(t);
+  const script = join(home, 'installer.ps1');
+  writeFileSync(
+    script,
+    `param($Action, $DataDir, $Version, $PackageUrl, [switch]$PreferSystemNode, [switch]$AllAgents)
+if ($env:LOONGSUITE_PILOT_CACHE_DIR -ne $DataDir) { exit 1 }
+Set-Content -Path (Join-Path $DataDir $Action) -Value 'ok'
+`,
+  );
+  runInstaller(home, script, 'package.zip', 'all');
+  runInstaller(home, script);
+  assert.ok(existsSync(join(root, 'install')));
+  assert.ok(existsSync(join(root, 'uninstall')));
+});
+
+test('Unix 服务在全新环境重启时仍使用蓝鲸目录', { skip: process.platform === 'win32' }, (t) => {
+  const { home, root, cache } = sandbox(t);
+  const launcher = join(home, '.local/bin/loongsuite-pilot');
+  mkdirSync(join(home, '.local/bin'), { recursive: true });
+  mkdirSync(join(cache, 'bin'));
+  writeFileSync(join(root, 'node-bin'), process.execPath);
+  writeFileSync(launcher, '#!/bin/sh\necho "$LOONGSUITE_PILOT_DATA_DIR" > "$HOME/$1"\n', { mode: 0o755 });
+  const env = {
+    HOME: home,
+    PATH: process.env.PATH,
+    AGENT_DATA_COLLECTION_CONFIG: join(cache, 'config.json'),
+  };
+  startUnixService(home);
+  assert.equal(readFileSync(join(home, 'start'), 'utf8').trim(), root);
+  execFileSync(launcher, ['run'], { env });
+  assert.equal(readFileSync(join(home, 'run'), 'utf8').trim(), root);
+  assert.equal(readFileSync(join(cache, 'node-bin'), 'utf8'), process.execPath);
+  assert.equal(existsSync(join(cache, 'config.json')), false);
 });
 
 test('校验失败时不保留安装器或临时文件', async (t) => {
@@ -191,8 +274,8 @@ test('下载中断时清理不完整的文件', async (t) => {
   assert.deepEqual(readdirSync(root), []);
 });
 
-test('检查当前版本的运行心跳，忽略上次进程的状态', async (t) => {
-  const { root } = sandbox(t);
+test('检查蓝鲸目录下当前版本的心跳，忽略上次进程的状态', async (t) => {
+  const { home, root, path } = sandbox(t);
   mkdirSync(join(root, 'logs'));
   const file = join(root, 'logs/runtime.json');
   const publish = (time) =>
@@ -209,14 +292,15 @@ test('检查当前版本的运行心跳，忽略上次进程的状态', async (t
   const started = Date.now();
   await assert.rejects(waitForPilot(root, started, 1), /心跳/);
   publish(started);
-  await waitForPilot(root, started, 1);
+  writeFileSync(path, '{"bkmLlmPilot":true}');
+  await run('status', undefined, home);
 });
 
 test('额外的托管配置可能改变上报目标，安装前拒绝执行', async (t) => {
-  const { root, path } = sandbox(t);
+  const { home, root, path } = sandbox(t);
   mkdirSync(join(root, 'configs/inner'), { recursive: true });
   writeFileSync(join(root, 'configs/inner/data_config.json'), '{}');
-  await assert.rejects(run('install', options, root), /冲突/);
+  await assert.rejects(run('install', options, home), /冲突/);
   assert.equal(existsSync(path), false);
 });
 
@@ -239,10 +323,10 @@ test('从发行包发现新增的 Agent，忽略其他目录的文件', (t) => {
 });
 
 test('从 all 切回 Codex 时关闭没有独立定义文件的监听器', async (t) => {
-  const { root, path } = sandbox(t);
+  const { home, root, path } = sandbox(t);
   const supported = packageAgents(root);
   for (const agents of ['all', ['codex'], ['codebuddy-ide-intl', 'wukong']]) {
-    await configure(root, { ...options, supported, agents: selection(agents, supported) }, () => {});
+    await configure(home, { ...options, supported, agents: selection(agents, supported) }, () => {});
     const config = JSON.parse(readFileSync(path));
     const enabled = supported.filter((id) => config.agents[id]?.enabled !== false);
     assert.deepEqual(enabled, agents === 'all' ? supported : agents);
@@ -250,18 +334,17 @@ test('从 all 切回 Codex 时关闭没有独立定义文件的监听器', async
 });
 
 test('显式选择 all 时移除范围限制，保留单个客户端的采集策略', async (t) => {
-  const { root, path } = sandbox(t);
+  const { home, root, path } = sandbox(t);
   const agents = { dsh: { enabled: false, captureMessageContent: false } };
   writeFileSync(path, JSON.stringify({ bkmLlmPilot: true, agents }));
-  await configure(root, { ...options, agents: selection('all', options.supported) }, () => {
+  await configure(home, { ...options, agents: selection('all', options.supported) }, () => {
     const config = JSON.parse(readFileSync(path));
     assert.deepEqual(config.agents.dsh, { captureMessageContent: false });
-    writeFileSync(path, JSON.stringify({ ...config, dataDir: root }));
+    assert.equal(config.dataDir, root);
   });
-  assert.equal(JSON.parse(readFileSync(path)).dataDir, undefined);
-  assert.equal(command(true, 'setup', 'package.zip', 'all').at(-1), '-AllAgents');
-  assert.equal(command(false, 'setup', 'package.tar.gz', 'all').at(-1), '--all-agents');
-  await configure(root, options, () => {});
+  assert.equal(command(true, 'setup', root, 'package.zip', 'all').at(-1), '-AllAgents');
+  assert.equal(command(false, 'setup', root, 'package.tar.gz', 'all').at(-1), '--all-agents');
+  await configure(home, options, () => {});
   assert.equal(JSON.parse(readFileSync(path)).agents.dsh.enabled, false);
 });
 

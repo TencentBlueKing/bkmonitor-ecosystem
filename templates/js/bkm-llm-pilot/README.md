@@ -48,7 +48,7 @@ Cursor 的 IDE 和 CLI 共用 Hook，指定任一 ID 会同时启用两者。
 
 准备 Node.js `22.13+`、npm 和 tar。macOS 和 Linux 还需 Bash 和 curl。安装、查看支持列表和卸载时需要访问 GitHub Releases。
 
-采集内容可能包含对话、代码和工具参数。请确认这些数据允许上报，并停用同一客户端的旧采集插件，避免重复上报。
+同一系统账户下仅支持一套 LoongSuite Pilot。采集内容可能包含对话、代码和工具参数。请确认这些数据允许上报，并停用同一客户端的旧采集插件，避免重复上报。
 
 ## 2. 快速接入
 
@@ -66,7 +66,7 @@ bkm-llm-pilot install --endpoint "{{access_config.otlp.http_endpoint}}" --agents
 bkm-llm-pilot status
 ```
 
-重新执行 `install` 会替换上次的选择。多个 ID 用英文逗号分隔，使用 `--agents all` 可自动发现本机可用的客户端。
+配置保存在 `~/.bkm-llm-pilot/config.json`，其中包含明文 Token。重新执行 `install` 会替换上次的选择。多个 ID 用英文逗号分隔，使用 `--agents all` 可自动发现本机可用的客户端。
 
 ## 3. 验证上报
 

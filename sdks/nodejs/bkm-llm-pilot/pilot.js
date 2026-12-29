@@ -9,13 +9,18 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
+  copyFileSync,
   createWriteStream,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readlinkSync,
   renameSync,
   rmSync,
+  symlinkSync,
+  unlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
@@ -33,7 +38,8 @@ const hashes = {
   'loongsuite-pilot.zip': 'acd7a81bb81f9494371561a002a2cbe59c34e0b4e4538ceb37c0f25e7171991e',
 };
 
-const rootDir = join(homedir(), '.loongsuite-pilot');
+const dataDir = '.bkm-llm-pilot';
+const pilotDir = '.loongsuite-pilot';
 const windows = process.platform === 'win32';
 
 // 从校验过的发行包读取定义，覆盖尚未在本机安装的客户端。
@@ -71,7 +77,7 @@ export function endpointUrl(value) {
   return url.href;
 }
 
-function settings(current, { endpoint, agents, token, supported }) {
+function settings(current, { endpoint, agents, token, supported }, root) {
   // 探测失败时安装器默认启用未声明的 Agent，启动前先写入完整的选择范围。
   const policies = supported.map((id) => {
     const policy = { ...current.agents?.[id] };
@@ -82,6 +88,7 @@ function settings(current, { endpoint, agents, token, supported }) {
   return {
     ...current,
     bkmLlmPilot: true,
+    dataDir: root,
     enabled: true,
     agents: Object.fromEntries(policies),
     collectLog: true,
@@ -118,7 +125,7 @@ export async function download(dir, name) {
   }
 }
 
-export function command(windows, script, archive, agents) {
+export function command(windows, script, root, archive, agents) {
   const powershell = [
     'powershell.exe',
     '-NoProfile',
@@ -128,19 +135,23 @@ export function command(windows, script, archive, agents) {
     '-File',
   ];
   const args = windows ? powershell : ['bash'];
-  if (!archive) return [...args, script, 'uninstall'];
-  args.push(script, 'install');
-  if (windows) args.push('-Version', version, '-PackageUrl', archive, '-PreferSystemNode');
-  else args.push('--version', version, '--package-url', pathToFileURL(archive).href, '--prefer-system-node');
+  args.push(script, archive ? 'install' : 'uninstall', windows ? '-DataDir' : '--data-dir', root);
+  if (!archive) return args;
+  if (windows) {
+    args.push('-Version', version, '-PackageUrl', archive, '-PreferSystemNode');
+  } else {
+    args.push('--version', version, '--package-url', pathToFileURL(archive).href);
+    args.push('--prefer-system-node', '--no-start');
+  }
   if (agents === 'all') args.push(windows ? '-AllAgents' : '--all-agents');
   else args.push(windows ? '-Agents' : '--agents', agents.join(','));
   return args;
 }
 
-function save(path, data) {
+function save(path, data, mode = 0o600) {
   const temp = `${path}.${process.pid}`;
   try {
-    writeFileSync(temp, data, { mode: 0o600, flag: 'wx' });
+    writeFileSync(temp, data, { mode, flag: 'wx' });
     renameSync(temp, path);
   } finally {
     rmSync(temp, { force: true });
@@ -157,28 +168,63 @@ function readConfig(path) {
   }
 }
 
-export async function configure(root, options, execute) {
+// 这些客户端独立启动时仍向 Pilot 默认目录写日志。只连接所选客户端，不接管已有目录。
+async function withPluginLogs(root, cache, agents, execute) {
+  const added = [];
+  const obsolete = [];
+  try {
+    for (const id of ['kiro-cli', 'mimo-code', 'openclaw', 'opencode']) {
+      const selected = agents === 'all' || agents.includes(id);
+      const link = join(cache, 'logs', id);
+      const target = join(root, 'logs', id);
+      const owned = () =>
+        lstatSync(link, { throwIfNoEntry: false })?.isSymbolicLink() && readlinkSync(link) === target;
+      const remove = () => {
+        if (owned()) unlinkSync(link);
+      };
+      if (!selected) {
+        if (owned()) obsolete.push(remove);
+        continue;
+      }
+      if (owned()) continue;
+      if (existsSync(link)) throw new Error(`已有 ${id} 日志目录，请先解除冲突`);
+      mkdirSync(join(cache, 'logs'), { recursive: true, mode: 0o700 });
+      mkdirSync(target, { recursive: true, mode: 0o700 });
+      symlinkSync(target, link, 'junction');
+      added.push(remove);
+    }
+    await execute();
+  } catch (error) {
+    for (const remove of added) remove();
+    throw error;
+  }
+  for (const remove of obsolete) remove();
+}
+
+export async function configure(home, options, execute) {
+  const root = join(home, dataDir);
   const path = join(root, 'config.json');
-  const current = join(root, 'current');
+  // Unix 安装器固定在默认目录写入版本指针。各平台仍共用服务名。
+  const cache = join(home, pilotDir);
+  const current = join(windows ? root : cache, 'current');
+  const conflicts = ['config.json', 'configs/inner/data_config.json'];
+  if (windows) conflicts.push('current');
+  if (conflicts.some((name) => existsSync(join(cache, name)))) {
+    throw new Error('检测到其他 LoongSuite Pilot 配置，请先解除冲突');
+  }
   const { content, config } = readConfig(path);
   const existing = content !== undefined || existsSync(current);
   if ((existing || !options) && config?.bkmLlmPilot !== true) {
     throw new Error('仅管理由 bkm-llm-pilot 创建的配置');
   }
-  if (!options) return execute();
+  if (!options) return withPluginLogs(root, cache, [], execute);
 
   // 安装器会合并配置并立即启动服务，首次启动前就要写入导出策略。
   mkdirSync(root, { recursive: true, mode: 0o700 });
   const saveConfig = (value) => save(path, `${JSON.stringify(value, null, 2)}\n`);
-  saveConfig(settings(config, options));
+  saveConfig(settings(config, options, root));
   try {
-    await execute();
-    // 安装器会回填默认目录，无需将它固化到配置中。
-    const installed = readConfig(path).config;
-    if (installed.dataDir === root) {
-      delete installed.dataDir;
-      saveConfig(installed);
-    }
+    await withPluginLogs(root, cache, options.agents, execute);
   } catch (error) {
     // 首次部署可能已写入版本指针。保留归属标记，以便重试或卸载。
     if (content !== undefined) save(path, content);
@@ -206,16 +252,36 @@ export async function waitForPilot(root, started, attempts = 20) {
   throw new Error('未检测到采集服务的运行心跳，请重新安装');
 }
 
-function runInstaller(script, archive, agents) {
-  const [program, ...args] = command(windows, script, archive, agents);
+// Pilot 1.25.1 的 launchd 和 systemd 启动器不会继承安装参数（上游 #576）。
+export function startUnixService(home) {
+  const launcher = join(home, '.local/bin/loongsuite-pilot');
+  const cache = join(home, pilotDir);
+  copyFileSync(join(home, dataDir, 'node-bin'), join(cache, 'node-bin'));
+  copyFileSync(launcher, join(cache, 'bin/loongsuite-pilot'));
+  const wrapper = `#!/usr/bin/env bash
+export LOONGSUITE_PILOT_DATA_DIR="$HOME/${dataDir}"
+exec "$HOME/${pilotDir}/bin/loongsuite-pilot" "$@"
+`;
+  save(launcher, wrapper, 0o755);
+  execFileSync(launcher, ['start'], { stdio: 'ignore', env: { ...process.env, HOME: home } });
+}
+
+export function runInstaller(home, script, archive, agents) {
+  const root = join(home, dataDir);
+  const [program, ...args] = command(windows, script, root, archive, agents);
+  // Windows 卸载会清空独立的缓存目录，不能让它指向其他安装的默认目录。
+  const env = { ...process.env, LOONGSUITE_PILOT_DATA_DIR: root };
+  if (windows) env.LOONGSUITE_PILOT_CACHE_DIR = root;
   try {
-    execFileSync(program, args, { stdio: 'ignore' });
+    execFileSync(program, args, { stdio: 'ignore', env });
+    if (archive && !windows) startUnixService(home);
   } catch (error) {
     throw new Error(`采集服务${archive ? '安装' : '卸载'}失败（${error.code || error.status}）`);
   }
 }
 
-export async function run(action, options, root = rootDir) {
+export async function run(action, options, home = homedir()) {
+  const root = join(home, dataDir);
   if (action === 'status') {
     const { config } = readConfig(join(root, 'config.json'));
     if (config?.bkmLlmPilot !== true || config.enabled === false) throw new Error('采集服务未启用');
@@ -231,7 +297,7 @@ export async function run(action, options, root = rootDir) {
     const installer = windows ? 'installer.ps1' : 'installer.sh';
     if (action === 'uninstall') {
       const script = await download(dir, installer);
-      await configure(root, undefined, () => runInstaller(script));
+      await configure(home, undefined, () => runInstaller(home, script));
       return;
     }
 
@@ -241,9 +307,9 @@ export async function run(action, options, root = rootDir) {
 
     const agents = selection(options.agents, supported);
     const script = await download(dir, installer);
-    await configure(root, { ...options, agents, supported }, async () => {
+    await configure(home, { ...options, agents, supported }, async () => {
       const started = Date.now();
-      runInstaller(script, archive, agents);
+      runInstaller(home, script, archive, agents);
       await waitForPilot(root, started);
     });
   } finally {

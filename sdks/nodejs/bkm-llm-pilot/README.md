@@ -6,7 +6,7 @@
 
 准备 Node.js `22.13+`、npm 和 tar。macOS 和 Linux 还需 Bash 和 curl。安装、查看支持列表和卸载时需要访问 GitHub Releases。
 
-使用运行客户端的系统账户执行以下命令。确认对话、代码和工具参数允许上报，并停用同一客户端的旧采集插件。
+使用运行客户端的系统账户执行以下命令。同一账户下仅支持一套 LoongSuite Pilot。确认对话、代码和工具参数允许上报，并停用同一客户端的旧采集插件。
 
 ```shell
 npm install -g @blueking/bkm-llm-pilot
@@ -73,7 +73,7 @@ Cursor 的 IDE 和 CLI 共用 Hook，指定任一 ID 会同时启用两者。
 }
 ```
 
-`endpoint` 可包含 `/v1/traces`。`agents` 可填写 ID 数组或字符串 `"all"`。省略 `token` 时，从标准输入读取一行 Token，交互输入不回显。采集服务在本地保存明文 Token。
+`endpoint` 可包含 `/v1/traces`。`agents` 可填写 ID 数组或字符串 `"all"`。省略 `token` 时，从标准输入读取一行 Token，交互输入不回显。采集服务将 Token 明文保存在 `~/.bkm-llm-pilot/config.json` 中。
 
 上报使用 gzip 压缩，通过 `x-bk-token` 请求头传递 Token。默认关闭本地面板、菜单栏和自动更新。
 
