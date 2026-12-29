@@ -13,18 +13,13 @@ import { pathToFileURL } from 'node:url';
 
 const source = process.argv[2] ? pathToFileURL(resolve(process.argv[2])) : './normalizer.mjs';
 const { default: normalizer } = await import(source);
-const key = 'gen_ai.output.messages';
 
 function median(samples) {
   return samples.sort((a, b) => a - b)[Math.floor(samples.length / 2)];
 }
 
-function measure(name, part, reason, expected = reason) {
-  const message = (value) => JSON.stringify([{ role: 'assistant', parts: [part], ['finish_reason']: value }]);
-  const raw = message(reason);
-  const output = expected === reason ? raw : message(expected);
-  const attributes = { [key]: raw, 'gen_ai.response.finish_reasons': [reason] };
-  const span = { attributes };
+function measure(name, attributes, expected = attributes) {
+  const span = { attributes: Object.freeze(attributes) };
   const times = [];
   const heap = [];
   for (let i = 0; i < 4; i++) normalizer.enrich(span);
@@ -35,16 +30,35 @@ function measure(name, part, reason, expected = reason) {
     const patch = normalizer.enrich(span);
     times.push(performance.now() - start);
     heap.push((process.memoryUsage().heapUsed - before) / 1024);
-    assert.equal(patch?.[key] ?? raw, output);
-    assert.deepEqual(
-      patch?.['gen_ai.response.finish_reasons'] ?? attributes['gen_ai.response.finish_reasons'],
-      [expected],
-    );
-    assert.equal(span.attributes[key], raw);
+    assert.deepEqual({ ...attributes, ...patch }, expected);
   }
   console.log(name, median(times).toFixed(3), 'ms', median(heap).toFixed(1), 'KiB heap delta');
 }
 
-measure('8 MiB text', { type: 'text', content: 'x'.repeat(8 * 1024 * 1024) }, 'stop');
-measure('1M tool arguments', { type: 'tool_call', arguments: Array(1_000_000).fill(12345) }, 'tool_call');
-measure('1 MiB legacy', { type: 'text', content: 'x'.repeat(1024 * 1024) }, 'end_turn', 'stop');
+function output(part, reason) {
+  return {
+    'gen_ai.output.messages': JSON.stringify([
+      { role: 'assistant', parts: [part], ['finish_reason']: reason },
+    ]),
+    'gen_ai.response.finish_reasons': [reason],
+  };
+}
+
+const text = 'x'.repeat(8 * 1024 * 1024);
+function input(suffix) {
+  return {
+    'gen_ai.input.messages': `[{"role":"user","parts":[{"type":"text","content":"${text}${suffix}"}]}]`,
+  };
+}
+
+measure('8 MiB plain input', input(''));
+measure('8 MiB Windows path', input(String.raw`C:\\users\\test`));
+measure('8 MiB Unicode escape', input(String.raw`\u4e2d\u6587`));
+measure('8 MiB text', output({ type: 'text', content: text }, 'stop'));
+measure(
+  '1M tool arguments',
+  output({ type: 'tool_call', arguments: Array(1_000_000).fill(12345) }, 'tool_call'),
+);
+
+const legacy = { type: 'text', content: 'x'.repeat(1024 * 1024) };
+measure('1 MiB legacy', output(legacy, 'end_turn'), output(legacy, 'stop'));

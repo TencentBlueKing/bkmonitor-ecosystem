@@ -287,6 +287,18 @@ test('标准消息和结束原因无需解析或复制，即使正文含有旧�
   assert.equal(stringify.mock.callCount(), 0);
 });
 
+test('Windows 路径和中文转义不触发消息解析', (t) => {
+  const inputs = [
+    JSON.stringify([{ role: 'user', parts: [{ type: 'text', content: 'C:\\users\\test' }] }]),
+    '[{"role":"user","parts":[{"type":"text","content":"\\u4e2d\\u6587"}]}]',
+  ];
+  const parse = t.mock.method(JSON, 'parse');
+  for (const raw of inputs) {
+    assert.equal(normalizer.enrich({ attributes: { 'gen_ai.input.messages': raw } }), undefined);
+  }
+  assert.equal(parse.mock.callCount(), 0);
+});
+
 test('工具参数里的同名字段保持原样，不重新序列化消息', (t) => {
   const raw = '[ { "parts": [{"type":"tool_call","arguments":{"finish_reason":"tool_use"}}] } ]';
   const attributes = { 'gen_ai.input.messages': raw };
@@ -307,6 +319,14 @@ test('处理转义、空白和多个候选值，只更新需要转换的属性',
     'gen_ai.output.messages': '[{"finish_reason":"stop"},{"finish_reason":"tool_call"}]',
   });
   assert.equal(attributes['gen_ai.output.messages'], raw);
+});
+
+test('转义的字段名和类型在消息及其 parts 中都能转换', () => {
+  const raw = '[{"\\u0074ype":"base64\\u005fblob","parts":[{"type":"base64\\u005fblob"},{"type":"text"}]}]';
+  const attributes = { 'gen_ai.output.messages': raw };
+  assert.deepEqual(normalizer.enrich({ attributes }), {
+    'gen_ai.output.messages': '[{"type":"blob","parts":[{"type":"blob"},{"type":"text"}]}]',
+  });
 });
 
 test('分别识别旧版结束原因和顶层图片类型', () => {

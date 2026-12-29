@@ -25,8 +25,8 @@ const reasons = new Map([
 
 const legacyReason = new RegExp(String.raw`"finish_reason"\s*:\s*"(?:${[...reasons.keys()].join('|')})"`);
 
-function needsMapping(reason) {
-  return typeof reason !== 'string' || reasons.has(reason);
+function isStandardReason(reason) {
+  return typeof reason === 'string' && !reasons.has(reason);
 }
 
 function finishReason(value) {
@@ -36,28 +36,25 @@ function finishReason(value) {
 
 function normalizeMessages(raw) {
   if (typeof raw !== 'string') return;
-  // 常规消息跳过整段解析。Unicode 转义可能隐藏字段名或旧值，交给 JSON 解析器判断。
-  if (!legacyReason.test(raw) && !raw.includes('"base64_blob"') && !raw.includes('\\u')) return;
+  // 待转换的字段名和枚举值都是 ASCII，转义后只可能以 \u00 开头。
+  if (!legacyReason.test(raw) && !raw.includes('"base64_blob"') && !raw.includes('\\u00')) return;
   try {
     const messages = JSON.parse(raw);
     if (!Array.isArray(messages)) return;
     let changed = false;
+    const normalizeBlob = (part) => {
+      if (part?.type !== 'base64_blob') return;
+      part.type = 'blob';
+      changed = true;
+    };
     for (const message of messages) {
       const reason = reasons.get(message?.finish_reason);
       if (reason) {
         message['finish_reason'] = reason;
         changed = true;
       }
-      if (message?.type === 'base64_blob') {
-        message.type = 'blob';
-        changed = true;
-      }
-      if (!Array.isArray(message?.parts)) continue;
-      for (const part of message.parts) {
-        if (part?.type !== 'base64_blob') continue;
-        part.type = 'blob';
-        changed = true;
-      }
+      normalizeBlob(message);
+      if (Array.isArray(message?.parts)) message.parts.forEach(normalizeBlob);
     }
     if (changed) return JSON.stringify(messages);
   } catch {
@@ -77,13 +74,11 @@ export default {
       patch['gen_ai.response.time_to_first_chunk'] = ns / 1e9;
     }
     const finishKey = 'gen_ai.response.finish_reasons';
-    const finish = attributes[finishKey] ?? attributes['anthropic.message.stop_reason'];
-    if (Array.isArray(finish)) {
-      if (attributes[finishKey] == null || finish.some(needsMapping)) {
-        patch[finishKey] = finish.map(finishReason);
-      }
-    } else if (finish != null) {
-      patch[finishKey] = [finishReason(finish)];
+    const current = attributes[finishKey];
+    const finish = current ?? attributes['anthropic.message.stop_reason'];
+    const normalized = Array.isArray(current) && current.every(isStandardReason);
+    if (finish != null && !normalized) {
+      patch[finishKey] = Array.isArray(finish) ? finish.map(finishReason) : [finishReason(finish)];
     }
     const tool = attributes['gen_ai.tool.type'];
     if (tool != null && !['function', 'extension', 'datastore'].includes(tool)) {
