@@ -20,7 +20,7 @@ import sys
 import threading
 from collections.abc import Mapping
 from importlib.metadata import entry_points
-from typing import Any, Literal, TypedDict
+from typing import Any, TypedDict
 
 from opentelemetry import context as otel_context
 from opentelemetry import metrics, trace
@@ -40,7 +40,6 @@ from ._exporters import (
     _build_otlp_log_exporter,
     _build_otlp_metric_exporter,
     _clean_str,
-    _ExporterConfig,
 )
 from ._exporters import otel_logs as _logs
 from .decorators._state import _CONTEXT_ATTRIBUTES_KEY
@@ -364,7 +363,9 @@ def _parse_trace_exporter_cfg(traces: Mapping[str, Any] | None) -> tuple[bool, i
 
 
 def _build_trace_processors(
-    exporter: _ExporterConfig,
+    explicit_ep: str | None,
+    explicit_key: str | None,
+    headers: Mapping[str, str] | str | None,
     *,
     need_export: bool,
     capture_content: bool,
@@ -376,7 +377,7 @@ def _build_trace_processors(
         _ContextAttributesSpanProcessor(),
     ]
     if need_export:
-        span_exporter = _build_otlp_exporter(exporter)
+        span_exporter = _build_otlp_exporter(endpoint=explicit_ep, api_key=explicit_key, headers=headers)
         wrapped = BkGenAiSpanExporter(
             span_exporter, capture_content=capture_content, max_content_length=max_content_length
         )
@@ -389,7 +390,9 @@ def _build_trace_processors(
 
 def _setup_traces(
     resource: Resource,
-    exporter: _ExporterConfig,
+    explicit_ep: str | None,
+    explicit_key: str | None,
+    headers: Mapping[str, str] | str | None,
     *,
     capture_content: bool,
     max_content_length: int | None,
@@ -403,11 +406,13 @@ def _setup_traces(
         )
         return None, False, []
 
-    explicit_export = exporter.endpoint is not None or exporter.api_key is not None or exporter.headers is not None
+    explicit_export = explicit_ep is not None or explicit_key is not None or headers is not None
     procs: list[SpanProcessor] = []
     try:
         procs = _build_trace_processors(
-            exporter,
+            explicit_ep,
+            explicit_key,
+            headers,
             need_export=is_proxy or explicit_export,
             capture_content=capture_content,
             max_content_length=max_content_length,
@@ -435,14 +440,16 @@ def _setup_traces(
 
 def _setup_logs(
     resource: Resource,
-    exporter: _ExporterConfig,
+    explicit_ep: str | None,
+    explicit_key: str | None,
+    headers: Mapping[str, str] | str | None,
 ) -> LoggerProvider | None:
     if type(_logs.get_logger_provider()).__name__ != "ProxyLoggerProvider":
         return None
     l_exp: Any = None
     proc: Any = None
     try:
-        l_exp = _build_otlp_log_exporter(exporter)
+        l_exp = _build_otlp_log_exporter(endpoint=explicit_ep, api_key=explicit_key, headers=headers)
         proc = BatchLogRecordProcessor(l_exp)
         lp = LoggerProvider(resource=resource)
         lp.add_log_record_processor(proc)
@@ -461,14 +468,16 @@ def _setup_logs(
 
 def _setup_metrics(
     resource: Resource,
-    exporter: _ExporterConfig,
+    explicit_ep: str | None,
+    explicit_key: str | None,
+    headers: Mapping[str, str] | str | None,
 ) -> MeterProvider | None:
     if type(metrics.get_meter_provider()).__name__ != "_ProxyMeterProvider":
         return None
     m_exp: Any = None
     reader: Any = None
     try:
-        m_exp = _build_otlp_metric_exporter(exporter)
+        m_exp = _build_otlp_metric_exporter(endpoint=explicit_ep, api_key=explicit_key, headers=headers)
         reader = PeriodicExportingMetricReader(m_exp)
         mp = MeterProvider(resource=resource, metric_readers=[reader], shutdown_on_exit=False)
         metrics.set_meter_provider(mp)
@@ -504,7 +513,6 @@ def init(
     *,
     enabled: bool = True,
     headers: Mapping[str, str] | str | None = None,
-    compression: Literal["gzip", "none"] | None = None,
     traces: TracesConfig | Mapping[str, Any] | None = None,
     logs: SignalConfig | Mapping[str, Any] | None = None,
     metrics: SignalConfig | Mapping[str, Any] | None = None,
@@ -526,10 +534,8 @@ def init(
             return []
 
         capture_content, content_limit, batch_size = _parse_trace_exporter_cfg(traces)
-        if compression not in (None, "gzip", "none"):
-            logger.warning("Unsupported compression %r, using defaults.", compression)
-            compression = None
-        exporter = _ExporterConfig(_clean_str(endpoint), _clean_str(api_key), headers, compression)
+        explicit_ep = _clean_str(endpoint)
+        explicit_key = _clean_str(api_key)
         resource = _build_resource(_clean_str(service_name))
 
         _apply_loongsuite_capture_policy(capture_content)
@@ -538,15 +544,17 @@ def init(
         if traces_enabled:
             _TRACER_PROVIDER, _TRACER_OWNED, _ATTACHED_PROCESSORS = _setup_traces(
                 resource,
-                exporter,
+                explicit_ep,
+                explicit_key,
+                headers,
                 capture_content=capture_content,
                 max_content_length=content_limit,
                 max_export_batch_size=batch_size,
             )
         if logs_enabled:
-            _LOGGER_PROVIDER = _setup_logs(resource, exporter)
+            _LOGGER_PROVIDER = _setup_logs(resource, explicit_ep, explicit_key, headers)
         if metrics_enabled:
-            _METER_PROVIDER = _setup_metrics(resource, exporter)
+            _METER_PROVIDER = _setup_metrics(resource, explicit_ep, explicit_key, headers)
 
         _INITIALIZED = True
         if not _ATEXIT_REGISTERED:

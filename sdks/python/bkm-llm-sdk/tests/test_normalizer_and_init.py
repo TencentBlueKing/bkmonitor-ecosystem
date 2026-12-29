@@ -145,7 +145,6 @@ def test_coexistence_with_host_tracer_provider_shutdown() -> None:
     _init_patched(
         span_exporter=sdk_mem_unused,
         service_name="ignored-host",
-        compression="gzip",
         logs={"enabled": False},
         metrics={"enabled": False},
     )
@@ -424,24 +423,20 @@ def test_max_content_length_preserves_valid_json_or_omits() -> None:
 
 
 @pytest.mark.parametrize(
-    ("compression", "env", "expected"),
+    ("env", "expected"),
     [
-        (None, {}, ("gzip", "gzip", "gzip")),
-        ("invalid", {}, ("gzip", "gzip", "gzip")),
-        ("none", {}, ("none", "none", "none")),
-        (None, {"OTEL_EXPORTER_OTLP_COMPRESSION": "none"}, ("none", "none", "none")),
-        (None, {"OTEL_EXPORTER_OTLP_LOGS_COMPRESSION": "none"}, ("gzip", "none", "gzip")),
-        ("gzip", {"OTEL_EXPORTER_OTLP_TRACES_COMPRESSION": "none"}, ("gzip", "gzip", "gzip")),
+        ({}, ("gzip", "gzip", "gzip")),
+        ({"OTEL_EXPORTER_OTLP_COMPRESSION": "none"}, ("none", "none", "none")),
+        ({"OTEL_EXPORTER_OTLP_LOGS_COMPRESSION": "none"}, ("gzip", "none", "gzip")),
     ],
 )
-def test_otlp_compression(compression, env, expected) -> None:
-    with patch.dict(os.environ, env, clear=True):
-        _init_patched(compression=compression)
-        span = sdk_mod._ATTACHED_PROCESSORS[-1]._batch_processor._exporter._inner
-        log = sdk_mod._LOGGER_PROVIDER._multi_log_record_processor._log_record_processors[0]._batch_processor._exporter
-        metric = sdk_mod._METER_PROVIDER._metric_readers[0]._exporter
-        assert tuple(exp._compression.value for exp in (span, log, metric)) == expected
-        assert {key: value for key, value in os.environ.items() if key.startswith("OTEL_")} == env
+def test_otlp_compression(env, expected) -> None:
+    builders = (sdk_mod._build_otlp_exporter, sdk_mod._build_otlp_log_exporter, sdk_mod._build_otlp_metric_exporter)
+    with patch.dict(os.environ, env, clear=True), ExitStack() as stack:
+        for build, compression in zip(builders, expected, strict=True):
+            exporter = build(None, None)
+            stack.callback(exporter.shutdown)
+            assert exporter._compression.value == compression
 
 
 def test_all_disabled_and_config_validation(caplog) -> None:

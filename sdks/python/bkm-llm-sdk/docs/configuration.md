@@ -2,6 +2,8 @@
 
 `bkm_llm_sdk.init()` 常规接入只需传入 `service_name`、`endpoint` 和 `api_key`，其余能力按 `traces`、`logs`、`metrics` 分组按需配置。省略任意信号配置或其 `enabled` 字段时，默认全部开启。
 
+三类信号的 OTLP/HTTP 请求默认使用 gzip 压缩。已有的 OpenTelemetry 压缩配置优先。
+
 ## 0x01 `init()` 分组配置
 
 ```python
@@ -32,7 +34,6 @@ bkm_llm_sdk.init(
 | `api_key` | `None` | 蓝鲸应用 Token；传入时补充 `x-bk-token` 请求头 |
 | `enabled` | `True` | 总开关，设为 `False` 时跳过所有初始化 |
 | `headers` | `None` | 自定义上报请求头，支持字典或 `k=v,k2=v2` 字符串（三路信号共用） |
-| `compression` | `None` | 三类信号共用，传入 `"gzip"` 开启压缩，传入 `"none"` 关闭压缩。省略时沿用 OTel 压缩环境变量，未配置时默认使用 gzip。 |
 | `traces.enabled` | `True` | 是否开启链路导出 |
 | `traces.exporter.capture_content` | `True` | 是否采集消息与工具正文，设为 `False` 时仍记录 Token 与耗时 |
 | `traces.exporter.max_content_length` | `None` | 单条正文属性字符上限，`None` 表示 SDK 不截断，正整数在序列化前安全裁剪 |
