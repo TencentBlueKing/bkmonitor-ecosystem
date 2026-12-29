@@ -43,7 +43,7 @@ jobs:
           bkm-llm-pilot --help
       - name: Verify Windows service lifecycle
         if: runner.os == 'Windows'
-        timeout-minutes: 6
+        timeout-minutes: 10
         shell: pwsh
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
@@ -60,7 +60,51 @@ jobs:
           '@ | Set-Content "$env:RUNNER_TEMP/installer-log.mjs"
           $log = [uri]::new("$env:RUNNER_TEMP/installer-log.mjs")
           $env:NODE_OPTIONS = "--import=$($log.AbsoluteUri)"
-          bkm-llm-pilot.cmd install --endpoint http://127.0.0.1:4318 --token test-only
+          $PSVersionTable.PSVersion.ToString()
+          @'
+          import assert from 'node:assert/strict';
+          import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+          import { homedir, tmpdir } from 'node:os';
+          import { join } from 'node:path';
+          import { agentIds, configure, download, runInstaller, waitForPilot } from './pilot.js';
+          const home = homedir();
+          const old = join(home, '.loongsuite-pilot');
+          const archive = await download(tmpdir(), 'loongsuite-pilot.zip');
+          const script = await download(tmpdir(), 'installer.ps1');
+          const endpoint = 'http://127.0.0.1:4318';
+          const config = join(old, 'config.json');
+          const pid = () => JSON.parse(readFileSync(join(old, 'logs/runtime.json'))).pid;
+          mkdirSync(old);
+          writeFileSync(config, JSON.stringify({
+            enabled: true, agents: { codex: { enabled: true } }, otlpTrace: { endpoint },
+            autoUpdate: { enabled: false }, dashboard: { enabled: false }, enableStatusBarApp: false,
+          }));
+          const started = Date.now();
+          runInstaller(old, script, archive, ['codex']);
+          await waitForPilot(old, started);
+          const previous = pid();
+          const original = readFileSync(config);
+          const options = { agents: ['opencode'], supported: agentIds(archive), endpoint, token: 'test-only' };
+          await assert.rejects(configure(home, options, async (target, agents) => {
+            if (!agents) return runInstaller(target, script);
+            assert.deepEqual(agents, ['opencode', 'codex']);
+            const switching = Date.now();
+            runInstaller(target, script, archive, agents);
+            await waitForPilot(target, switching);
+            throw new Error('injected failure after startup');
+          }), /旧版采集服务已恢复.*injected failure/);
+          assert.deepEqual(readFileSync(config), original);
+          assert.notEqual(pid(), previous);
+          process.kill(pid(), 0);
+          console.log('Original config restored and original service restarted with a new PID');
+
+          '@ | Set-Content rollback.mjs
+          node rollback.mjs
+          bkm-llm-pilot.cmd install --endpoint http://127.0.0.1:4318 --token test-only --agents opencode
+          $config = Get-Content "$HOME/.bkm-llm-pilot/config.json" -Raw | ConvertFrom-Json
+          if (!$config.agents.codex.enabled -or !$config.agents.opencode.enabled) { throw 'Agent selection lost' }
+          if ($config.otlpTrace.compression -ne 'gzip' -or $config.dashboard.enabled) { throw 'Unexpected export policy' }
+          Write-Host 'Retry migrated Codex and OpenCode, gzip enabled, dashboard disabled'
           bkm-llm-pilot.cmd status
           bkm-llm-pilot.cmd uninstall
           if (Test-Path "$HOME/.bkm-llm-pilot/current") { throw 'Pilot is still installed' }
