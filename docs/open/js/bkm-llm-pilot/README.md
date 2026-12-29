@@ -6,43 +6,43 @@
 
 ### 1.1 支持的 Agent
 
-使用 `--agents` 指定表中的 ID。✅ 表示支持采集，❌ 表示暂不支持或尚未验证。客户端和采集服务都在 WSL 中运行时，请查看 Linux 列。
+使用 `--agents` 指定表中的代号。✅ 表示支持采集，❌ 表示暂不支持或尚未验证。客户端和采集服务都在 WSL 中运行时，请查看 Linux 列。
 
-| Agent / 客户端 | macOS | Linux | Windows |
-| --- | :---: | :---: | :---: |
-| **WorkBuddy** 国内版 `workbuddy`、国际版 `workbuddy-ai` | ✅ | ✅ | ✅ |
-| **CodeBuddy IDE** 国内版 `codebuddy-ide`、国际版 `codebuddy-ide-intl` | ✅ | ❌ | ❌ |
-| Codex CLI、桌面端、IDE 扩展 `codex` | ✅ | ✅ | ✅ |
-| Claude Code CLI `claude-code` | ✅ | ✅ | ✅ |
-| Cursor IDE `cursor`、CLI `cursor-cli` | ✅ | ✅ | ✅ |
-| Antigravity App 和 IDE `antigravity`、CLI `antigravity-cli` | ✅ | ✅ | ✅ |
-| DeepSeek Harness `dsh` | ✅ | ✅ | ✅ |
-| GitHub Copilot CLI `copilot` | ✅ | ✅ | ✅ |
-| OpenCode `opencode` | ✅ | ✅ | ✅ |
+| Agent / 客户端 | `--agents` 代号 | macOS | Linux | Windows |
+| --- | --- | :---: | :---: | :---: |
+| **WorkBuddy** | [a] **WorkBuddy** 国内版：`workbuddy`<br />[b] **WorkBuddy** 国际版：`workbuddy-ai` | ✅ | ✅ | ✅ |
+| **CodeBuddy** | [a] **CodeBuddy IDE** 国内版：`codebuddy-ide`<br />[b] **CodeBuddy IDE** 国际版：`codebuddy-ide-intl` | ✅ | ❌ | ❌ |
+| **Codex** | CLI、桌面端、IDE 扩展：`codex` | ✅ | ✅ | ✅ |
+| **Claude Code** | CLI：`claude-code` | ✅ | ✅ | ✅ |
+| **Cursor** | [a] **Cursor** IDE：`cursor`<br />[b] **Cursor** CLI：`cursor-cli` | ✅ | ✅ | ✅ |
+| **Antigravity** | [a] **Antigravity** App、IDE：`antigravity`<br />[b] **Antigravity** CLI：`antigravity-cli` | ✅ | ✅ | ✅ |
+| **DeepSeek Harness** | `dsh` | ✅ | ✅ | ✅ |
+| **GitHub Copilot** | CLI：`copilot` | ✅ | ✅ | ✅ |
+| **OpenCode** | `opencode` | ✅ | ✅ | ✅ |
 
 <details>
-<summary>查看其他 Agent</summary>
+<summary>查看更多 Agent</summary>
 
-| Agent / 客户端 | macOS | Linux | Windows |
-| --- | :---: | :---: | :---: |
-| Doubao App `doubao`、Work `doubao-work` | ✅ | ❌ | ✅ |
-| Grok Build `grok-build` | ✅ | ✅ | ✅ |
-| Hermes Agent `hermes-agent` | ✅ | ✅ | ✅ |
-| Kiro CLI `kiro-cli` | ✅ | ✅ | ❌ |
-| MiMo Code `mimo-code` | ✅ | ✅ | ✅ |
-| OpenClaw `openclaw` | ✅ | ✅ | ✅ |
-| Pi Coding Agent `pi-coding-agent` | ✅ | ✅ | ✅ |
-| Qoder IDE、CLI、桌面端 `qoder`、`qoder-cn`<br />Work `qoder-work`、`qoder-work-cn`<br />JetBrains 插件 `qoder-jetbrains` | ✅ | ✅ | [a] 其他客户端 ✅<br />[b] JetBrains ❌ |
-| Qwen Code CLI `qwen-code-cli`、Work 国内版 `qwen-work-cn` | ✅ | ✅ | ✅ |
-| TRAE 国内版 IDE `trae-cn`、trae-agent CLI `trae-agent` | ✅ | ✅ | ✅ |
-| Wukong `wukong` | ✅ | ✅ | ❌ |
+| Agent / 客户端 | `--agents` 代号 | macOS | Linux | Windows |
+| --- | --- | :---: | :---: | :---: |
+| **Doubao** | [a] **Doubao** App：`doubao`<br />[b] **Doubao** Work：`doubao-work` | ✅ | ❌ | ✅ |
+| **Grok Build** | `grok-build` | ✅ | ✅ | ✅ |
+| **Hermes Agent** | `hermes-agent` | ✅ | ✅ | ✅ |
+| **Kiro** | CLI：`kiro-cli` | ✅ | ✅ | ❌ |
+| **MiMo Code** | `mimo-code` | ✅ | ✅ | ✅ |
+| **OpenClaw** | `openclaw` | ✅ | ✅ | ✅ |
+| **Pi Coding Agent** | `pi-coding-agent` | ✅ | ✅ | ✅ |
+| **Qoder** | [a] **Qoder** IDE、CLI、桌面端：`qoder`<br />[b] **Qoder** 国内版 IDE、CLI、桌面端：`qoder-cn`<br />[c] **Qoder Work**：`qoder-work`<br />[d] **Qoder Work** 国内版：`qoder-work-cn`<br />[e] **Qoder** JetBrains 插件：`qoder-jetbrains` | ✅ | ✅ | [a] Qoder ✅<br />[b] Qoder 国内版 ✅<br />[c] Work ✅<br />[d] Work 国内版 ✅<br />[e] JetBrains ❌ |
+| **Qwen** | [a] **Qwen Code** CLI：`qwen-code-cli`<br />[b] **Qwen Work** 国内版：`qwen-work-cn` | ✅ | ✅ | ✅ |
+| **TRAE** | [a] **TRAE** 国内版 IDE：`trae-cn`<br />[b] **trae-agent** CLI：`trae-agent` | ✅ | ✅ | ✅ |
+| **Wukong** | `wukong` | ✅ | ✅ | ❌ |
 
 - Qoder 的 JetBrains 插件与 IDE 共用采集器，请同时指定 `--agents qoder,qoder-jetbrains`。
 - 如果在接入后才安装 `trae-cli`，请重新执行 `install`。
 
 </details>
 
-Cursor 的 IDE 和 CLI 共用 Hook，指定任一 ID 会同时启用两者。
+Cursor 的 IDE 和 CLI 共用 Hook，指定任一代号会同时启用两者。
 
 ### 1.2 检查运行环境
 
@@ -78,7 +78,7 @@ bkm-llm-pilot install --endpoint "http://127.0.0.1:4318" --agents codex,antigrav
 bkm-llm-pilot status
 ```
 
-配置保存在 `~/.bkm-llm-pilot/config.json`，其中包含明文 Token。重新执行 `install` 会替换上次的选择。多个 ID 用英文逗号分隔，使用 `--agents all` 可自动发现本机可用的客户端。
+配置保存在 `~/.bkm-llm-pilot/config.json`，其中包含明文 Token。重新执行 `install` 会替换上次的选择。多个代号用英文逗号分隔，使用 `--agents all` 可自动发现本机可用的客户端。
 
 ## 3. 验证上报
 
