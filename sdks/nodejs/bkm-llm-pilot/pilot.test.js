@@ -46,6 +46,7 @@ test('首次启动前写入蓝鲸导出策略，未选中的 Agent 默认关闭'
       ['antigravity', 'codex', 'cursor', 'cursor-cli', 'dsh', 'hermes-agent'],
     );
     assert.equal(c.agents.copilot.enabled, false);
+    assert.equal(c.agents['trae-agent'].enabled, false);
     if (process.platform !== 'win32') assert.equal(statSync(path).mode & 0o777, 0o600);
   });
 });

@@ -26,7 +26,7 @@ const hashes = {
 const agentIds = `
   antigravity antigravity-cli claude-code codebuddy-ide codex copilot cursor cursor-cli doubao doubao-work
   dsh grok-build hermes-agent kiro-cli mimo-code openclaw opencode pi-coding-agent qoder qoder-cn
-  qoder-jetbrains qoder-work qoder-work-cn qwen-code-cli qwen-work-cn trae-cn workbuddy workbuddy-ai
+  qoder-jetbrains qoder-work qoder-work-cn qwen-code-cli qwen-work-cn trae-agent trae-cn workbuddy workbuddy-ai
 `
   .trim()
   .split(/\s+/);
