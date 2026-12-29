@@ -14,11 +14,13 @@
 | **CodeBuddy** | [a] **CodeBuddy IDE** 国内版：`codebuddy-ide`<br />[b] **CodeBuddy IDE** 国际版：`codebuddy-ide-intl` | ✅ | ❌ | ❌ |
 | **Codex** | CLI、桌面端、IDE 扩展：`codex` | ✅ | ✅ | ✅ |
 | **Claude Code** | CLI：`claude-code` | ✅ | ✅ | ✅ |
-| **Cursor** | [a] **Cursor** IDE：`cursor`<br />[b] **Cursor** CLI：`cursor-cli` | ✅ | ✅ | ✅ |
+| **Cursor** *[1]* | [a] **Cursor** IDE：`cursor`<br />[b] **Cursor** CLI：`cursor-cli` | ✅ | ✅ | ✅ |
 | **Antigravity** | [a] **Antigravity** App、IDE：`antigravity`<br />[b] **Antigravity** CLI：`antigravity-cli` | ✅ | ✅ | ✅ |
 | **DeepSeek Harness** | `dsh` | ✅ | ✅ | ✅ |
 | **GitHub Copilot** | CLI：`copilot` | ✅ | ✅ | ✅ |
 | **OpenCode** | `opencode` | ✅ | ✅ | ✅ |
+
+- *[1] 指定任一代号即可同时接入 Cursor IDE 和 CLI。*
 
 <details>
 <summary>查看更多 Agent</summary>
@@ -37,18 +39,21 @@
 | **TRAE** | [a] **TRAE** 国内版 IDE：`trae-cn`<br />[b] **trae-agent** CLI：`trae-agent` | ✅ | ✅ | ✅ |
 | **Wukong** | `wukong` | ✅ | ✅ | ❌ |
 
-- Qoder 的 JetBrains 插件与 IDE 共用采集器，请同时指定 `--agents qoder,qoder-jetbrains`。
+- 接入 Qoder 的 JetBrains 插件时，请同时指定 `--agents qoder,qoder-jetbrains`。
 - 如果在接入后才安装 `trae-cli`，请重新执行 `install`。
 
 </details>
 
-Cursor 的 IDE 和 CLI 共用 Hook，指定任一代号会同时启用两者。
+### 1.2 环境要求
 
-### 1.2 检查运行环境
+请确保本机已安装以下工具。
 
-准备 Node.js `22.13+`、npm 和 tar。macOS 和 Linux 还需 Bash 和 curl。安装、查看支持列表和卸载时需要访问 GitHub Releases。
+- <a href="https://nodejs.org/zh-cn/download" target="_blank">Node.js</a> 22.13 或更高版本
+- npm 和 tar
+- Bash 和 curl（仅 macOS 和 Linux）
+- Windows PowerShell（仅 Windows）
 
-同一系统账户下仅支持一套 LoongSuite Pilot。采集内容可能包含对话、代码和工具参数。请确认这些数据允许上报，并停用同一客户端的旧采集插件，避免重复上报。
+执行 `install`、`agents` 和 `uninstall` 时需要访问 GitHub Releases。
 
 ## 2. 快速接入
 
@@ -58,7 +63,7 @@ Cursor 的 IDE 和 CLI 共用 Hook，指定任一代号会同时启用两者。
 
 ### 2.2 安装和配置
 
-如果已有 `~/.loongsuite-pilot/config.json`，`install` 会替换旧服务，将其中明确启用且仍受支持的 Agent 与本次选择合并。旧配置备份在 `~/.loongsuite-pilot/backup-*/`，上报地址和 Token 使用本次输入的值。
+安装前，请确认对话、代码和工具参数可上报到蓝鲸 APM。若已有插件采集同一客户端，请先停用该插件，避免重复上报。
 
 请用运行客户端的系统账户执行以下命令，接入 Codex 和 Antigravity 桌面端。将示例地址替换为应用的 OTLP/HTTP 地址，按提示输入 Token。
 
