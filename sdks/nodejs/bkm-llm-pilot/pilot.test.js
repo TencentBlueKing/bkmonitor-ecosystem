@@ -466,6 +466,8 @@ test('Windows 可解压 ZIP，安装和卸载共用蓝鲸缓存目录', { skip: 
     `param($Action, $DataDir, $Version, $PackageUrl, [switch]$PreferSystemNode, [switch]$AllAgents)
 $ErrorActionPreference = 'Stop'
 if ($env:LOONGSUITE_PILOT_CACHE_DIR -ne $DataDir) { exit 1 }
+& node -e 'if (typeof require("fs").readFileSync !== "function") process.exit(1)'
+if ($LASTEXITCODE -ne 0) { exit 1 }
 if ($PackageUrl) { Expand-Archive -LiteralPath $PackageUrl -DestinationPath $DataDir -Force }
 Set-Content -Path (Join-Path $DataDir $Action) -Value 'ok'
 `,

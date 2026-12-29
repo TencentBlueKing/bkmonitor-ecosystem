@@ -9,7 +9,7 @@
 - <a href="https://nodejs.org/zh-cn/download" target="_blank">Node.js</a> 22.13 或更高版本
 - npm 和 tar
 - Bash 和 curl（仅 macOS 和 Linux）
-- Windows PowerShell（仅 Windows）
+- <a href="https://learn.microsoft.com/zh-cn/powershell/scripting/install/install-powershell-on-windows" target="_blank">PowerShell</a> 7.3 或更高版本（仅 Windows）
 
 执行 `install`、`agents` 和 `uninstall` 时需要访问 GitHub Releases。
 

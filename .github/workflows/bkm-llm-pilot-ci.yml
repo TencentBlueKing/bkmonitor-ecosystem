@@ -53,7 +53,7 @@ jobs:
           delete process.env.NODE_OPTIONS;
           const run = child.execFileSync;
           child.execFileSync = (cmd, args, options) => {
-            if (cmd !== 'powershell.exe') return run(cmd, args, options);
+            if (cmd !== 'pwsh.exe') return run(cmd, args, options);
             return run(cmd, args, { ...options, stdio: ['ignore', 'inherit', 'inherit'] });
           };
           syncBuiltinESMExports();
