@@ -145,6 +145,7 @@ def test_coexistence_with_host_tracer_provider_shutdown() -> None:
     _init_patched(
         span_exporter=sdk_mem_unused,
         service_name="ignored-host",
+        compression="gzip",
         logs={"enabled": False},
         metrics={"enabled": False},
     )
@@ -422,15 +423,28 @@ def test_max_content_length_preserves_valid_json_or_omits() -> None:
     assert len(norm_nested["gcp.vertex.agent.llm_request"]) == 128
 
 
-def test_native_compression_all_disabled_and_config_validation(caplog) -> None:
-    """Compression delegates to OTel env, all-disabled signals are no-op, unknown keys warn."""
-    from bkm_llm_sdk._exporters import _build_otlp_exporter
+@pytest.mark.parametrize(
+    ("compression", "env", "expected"),
+    [
+        (None, {}, ("gzip", "gzip", "gzip")),
+        ("invalid", {}, ("gzip", "gzip", "gzip")),
+        ("none", {}, ("none", "none", "none")),
+        (None, {"OTEL_EXPORTER_OTLP_COMPRESSION": "none"}, ("none", "none", "none")),
+        (None, {"OTEL_EXPORTER_OTLP_LOGS_COMPRESSION": "none"}, ("gzip", "none", "gzip")),
+        ("gzip", {"OTEL_EXPORTER_OTLP_TRACES_COMPRESSION": "none"}, ("gzip", "gzip", "gzip")),
+    ],
+)
+def test_otlp_compression(compression, env, expected) -> None:
+    with patch.dict(os.environ, env, clear=True):
+        _init_patched(compression=compression)
+        span = sdk_mod._ATTACHED_PROCESSORS[-1]._batch_processor._exporter._inner
+        log = sdk_mod._LOGGER_PROVIDER._multi_log_record_processor._log_record_processors[0]._batch_processor._exporter
+        metric = sdk_mod._METER_PROVIDER._metric_readers[0]._exporter
+        assert tuple(exp._compression.value for exp in (span, log, metric)) == expected
+        assert {key: value for key, value in os.environ.items() if key.startswith("OTEL_")} == env
 
-    with patch.dict(os.environ, {"OTEL_EXPORTER_OTLP_COMPRESSION": "none"}, clear=True):
-        exp = _build_otlp_exporter(None, None, None)
-        assert exp._compression.value == "none"  # type: ignore[attr-defined]
-        exp.shutdown()
 
+def test_all_disabled_and_config_validation(caplog) -> None:
     # All 3 signals disabled -> no-op, zero patches
     assert bkm_llm_sdk.init(traces={"enabled": False}, logs={"enabled": False}, metrics={"enabled": False}) == []
     assert sdk_mod._INITIALIZED is False
