@@ -423,20 +423,21 @@ def test_max_content_length_preserves_valid_json_or_omits() -> None:
 
 
 @pytest.mark.parametrize(
-    ("env", "expected"),
+    ("signal", "build"),
     [
-        ({}, ("gzip", "gzip", "gzip")),
-        ({"OTEL_EXPORTER_OTLP_COMPRESSION": "none"}, ("none", "none", "none")),
-        ({"OTEL_EXPORTER_OTLP_LOGS_COMPRESSION": "none"}, ("gzip", "none", "gzip")),
+        ("TRACES", sdk_mod._build_otlp_exporter),
+        ("LOGS", sdk_mod._build_otlp_log_exporter),
+        ("METRICS", sdk_mod._build_otlp_metric_exporter),
     ],
 )
-def test_otlp_compression(env, expected) -> None:
-    builders = (sdk_mod._build_otlp_exporter, sdk_mod._build_otlp_log_exporter, sdk_mod._build_otlp_metric_exporter)
-    with patch.dict(os.environ, env, clear=True), ExitStack() as stack:
-        for build, compression in zip(builders, expected, strict=True):
-            exporter = build(None, None)
-            stack.callback(exporter.shutdown)
-            assert exporter._compression.value == compression
+def test_otlp_exporters_always_use_gzip(signal, build, monkeypatch) -> None:
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_COMPRESSION", "none")
+    monkeypatch.setenv(f"OTEL_EXPORTER_OTLP_{signal}_COMPRESSION", "none")
+    exporter = build(None, None)
+    try:
+        assert exporter._compression.value == "gzip"
+    finally:
+        exporter.shutdown()
 
 
 def test_all_disabled_and_config_validation(caplog) -> None:
