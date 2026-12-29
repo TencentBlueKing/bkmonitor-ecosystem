@@ -1,0 +1,38 @@
+name: "@blueking/bkm-llm-pilot - CI"
+
+on:
+  pull_request:
+    paths: &pilot-paths
+      - "sdks/nodejs/bkm-llm-pilot/**"
+      - ".github/workflows/bkm-llm-pilot-ci.yml"
+  push:
+    branches: [master]
+    paths: *pilot-paths
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: sdks/nodejs/bkm-llm-pilot
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - run: npm test
+      - name: Verify packaged CLI
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm pack
+          npm install --global --ignore-scripts ./blueking-bkm-llm-pilot-*.tgz
+          bkm-llm-pilot --help
