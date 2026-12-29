@@ -9,7 +9,10 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
+  accessSync,
+  constants,
   copyFileSync,
+  cpSync,
   createWriteStream,
   existsSync,
   lstatSync,
@@ -25,7 +28,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -132,16 +135,10 @@ export async function download(dir, name) {
   }
 }
 
+const powershell = ['powershell.exe', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File'];
+
 export function command(windows, script, root, archive, agents) {
-  const powershell = [
-    'powershell.exe',
-    '-NoProfile',
-    '-NonInteractive',
-    '-ExecutionPolicy',
-    'Bypass',
-    '-File',
-  ];
-  const args = windows ? powershell : ['bash'];
+  const args = windows ? [...powershell] : ['bash'];
   args.push(script, archive ? 'install' : 'uninstall', windows ? '-DataDir' : '--data-dir', root);
   if (!archive) return args;
   if (windows) {
@@ -186,25 +183,23 @@ function ownsLink(link, target) {
   return lstatSync(link, { throwIfNoEntry: false })?.isSymbolicLink() && readlinkSync(link) === target;
 }
 
-async function withPluginLogs(root, cache, agents, execute) {
+async function withPluginLogs(root, cache, plugins, execute) {
   const added = [];
   const obsolete = [];
   try {
     for (const id of pluginIds) {
-      const selected = agents === 'all' || agents.includes(id);
       const link = join(cache, 'logs', id);
       const target = join(root, 'logs', id);
       const remove = () => {
         if (ownsLink(link, target)) unlinkSync(link);
       };
-      if (!selected) {
+      if (!plugins.includes(id)) {
         if (ownsLink(link, target)) obsolete.push(remove);
         continue;
       }
       if (ownsLink(link, target)) continue;
       if (existsSync(link)) throw new Error(`已有 ${id} 日志目录，请先解除冲突`);
       mkdirSync(join(cache, 'logs'), { recursive: true, mode: 0o700 });
-      mkdirSync(target, { recursive: true, mode: 0o700 });
       symlinkSync(target, link, 'junction');
       added.push(remove);
     }
@@ -232,8 +227,45 @@ function legacyConfig(cache, installing) {
   return readConfig(path).config;
 }
 
+// 旧版卸载器会删除运行文件和启动器。仅在迁移期间保留副本，避免回滚时下载或替换版本。
+function preserveRuntime(cache, backup, previous) {
+  const bin = join(dirname(cache), '.local/bin');
+  const launcher = join(bin, windows ? 'loongsuite-pilot-service.ps1' : 'loongsuite-pilot');
+  if (previous && (!existsSync(launcher) || !existsSync(join(cache, 'current')))) {
+    throw new Error('旧版 Pilot 运行文件不完整，已停止迁移');
+  }
+  const files = ['versions', 'bin', 'package', 'current', 'previous', 'node-bin'];
+  if (windows) files.push('hooks', 'skills', 'plugins');
+  const paths = files.map((name) => join(cache, name));
+  paths.push(launcher);
+  if (windows) {
+    for (const suffix of ['.cmd', '-layout.json', '.ps1']) paths.push(join(bin, `loongsuite-pilot${suffix}`));
+  }
+  const clone = { recursive: true, verbatimSymlinks: true, mode: constants.COPYFILE_FICLONE };
+  const saved = new Map();
+  for (const path of paths) {
+    if (!existsSync(path)) continue;
+    const copy = join(backup, 'runtime', basename(path));
+    cpSync(path, copy, clone);
+    saved.set(path, copy);
+  }
+  return async () => {
+    if (previous && livePilot(cache)?.pid === previous.pid) return;
+    for (const [path, copy] of saved) {
+      // 安装器可能在写入 current 前就留下不完整的版本目录。
+      if (existsSync(path)) cpSync(copy, path, clone);
+      else renameSync(copy, path);
+    }
+    if (!previous) return;
+    const started = Date.now();
+    const [program, ...args] = windows ? [...powershell, launcher] : [launcher];
+    execFileSync(program, [...args, 'start'], { stdio: 'ignore' });
+    await waitForPilot(cache, started, 20, previous.packageVersion);
+  };
+}
+
 // 默认目录仍是插件的写入路径，移走旧日志，避免把历史事件上报到新应用。
-async function backupLegacy(cache, root, execute, rollback) {
+async function backupLegacy(cache, root, execute, rollback, previous) {
   const dirs = pluginIds.filter((id) => {
     const dir = join(cache, 'logs', id);
     const stat = lstatSync(dir, { throwIfNoEntry: false });
@@ -242,14 +274,20 @@ async function backupLegacy(cache, root, execute, rollback) {
     throw new Error(`请检查旧版 Pilot 的 ${id} 日志目录`);
   });
   const backup = mkdtempSync(join(cache, 'backup-'));
-  rollback.push(() => rmdirSync(backup));
+  rollback.push(() => {
+    rmSync(join(backup, 'runtime'), { recursive: true, force: true });
+    rmdirSync(backup);
+  });
   const move = (source, name) => {
     const target = join(backup, name);
     renameSync(source, target);
     rollback.push(() => renameSync(target, source));
   };
   // 先用旧数据目录正常卸载，清理共享服务和客户端 Hook，保留数据。
-  if (existsSync(join(cache, 'current'))) await execute(cache);
+  if (previous || existsSync(join(cache, 'current'))) {
+    rollback.push(preserveRuntime(cache, backup, previous));
+    await execute(cache);
+  }
   for (const id of dirs) move(join(cache, 'logs', id), id);
   move(join(cache, 'config.json'), 'config.json');
   return backup;
@@ -270,40 +308,65 @@ export async function configure(home, options, execute) {
   if (!options) return withPluginLogs(root, cache, [], () => execute(root));
 
   const agents = selection(options.agents, options.supported, legacy);
-  // 安装器会合并配置并立即启动服务，首次启动前就要写入导出策略。
-  mkdirSync(root, { recursive: true, mode: 0o700 });
+  // 切换服务前先确认日志目录可写，避免因路径冲突中断原有采集。
+  const plugins = pluginIds.filter((id) => agents === 'all' || agents.includes(id));
+  const logs = join(root, 'logs');
+  for (const dir of [logs, ...plugins.map((id) => join(logs, id))]) {
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    accessSync(dir, constants.W_OK);
+  }
   const saveConfig = (value) => save(path, `${JSON.stringify(value, null, 2)}\n`);
   saveConfig(settings(config, { ...options, agents }, root));
+  const previous = legacy && legacy.enabled !== false && livePilot(cache);
   const rollback = [];
   let backup;
   try {
-    if (legacy) backup = await backupLegacy(cache, root, execute, rollback);
-    await withPluginLogs(root, cache, agents, () => execute(root, agents));
+    if (legacy) backup = await backupLegacy(cache, root, execute, rollback, previous);
+    await withPluginLogs(root, cache, plugins, () => execute(root, agents));
   } catch (error) {
-    // 首次部署可能已写入版本指针。保留归属标记，以便重试或卸载。
-    if (content !== undefined) save(path, content);
-    else if ((!legacy || backup) && existsSync(current)) saveConfig({ bkmLlmPilot: true, enabled: false });
-    else rmSync(path, { force: true });
-    for (const restore of rollback.reverse()) restore();
-    if (backup) throw new Error(`已恢复旧配置和日志。${error.message}`, { cause: error });
+    try {
+      const deployed = (!legacy || backup) && existsSync(current);
+      if (content !== undefined) save(path, content);
+      else if (deployed) saveConfig({ bkmLlmPilot: true, enabled: false });
+      else rmSync(path, { force: true });
+      // 新旧安装共用启动器。清理失败时保留备份和停用标记，避免两个服务同时运行。
+      if (backup && deployed) {
+        await execute(root);
+        if (content === undefined) rmSync(path, { force: true });
+      }
+      for (const restore of rollback.reverse()) await restore();
+    } catch (failure) {
+      const message = `安装失败（${error.message}），未能完整恢复，请检查 ${backup ?? root}。${failure.message}`;
+      throw new Error(message, { cause: error });
+    }
+    if (backup) {
+      const restored = previous ? '旧版采集服务已恢复' : '已恢复旧配置和日志';
+      throw new Error(`迁移失败，${restored}。${error.message}`, { cause: error });
+    }
     throw error;
   }
-  if (backup) console.log(`采集范围为 ${agents}，旧版 Pilot 配置已备份到 ${backup}`);
+  if (backup) {
+    rmSync(join(backup, 'runtime'), { recursive: true, force: true });
+    console.log(`采集范围为 ${agents}，旧版 Pilot 配置已备份到 ${backup}`);
+  }
+}
+
+function livePilot(root, since = Date.now() - 90_000) {
+  try {
+    const state = JSON.parse(readFileSync(join(root, 'logs/runtime.json'), 'utf8'));
+    if (state.status === 'active' && Date.parse(state.updatedAt) >= since && state.pid > 0) {
+      process.kill(state.pid, 0);
+      return state;
+    }
+  } catch {
+    // 首次启动时尚未写入心跳。
+  }
 }
 
 // Unix 安装器可能在服务启动失败时仍返回 0。
-export async function waitForPilot(root, started, attempts = 20) {
+export async function waitForPilot(root, started, attempts = 20, expected = version) {
   for (let attempt = 0; attempt < attempts; attempt++) {
-    try {
-      const state = JSON.parse(readFileSync(join(root, 'logs/runtime.json'), 'utf8'));
-      const active = state.status === 'active' && state.packageVersion === version;
-      if (active && Date.parse(state.updatedAt) >= started) {
-        process.kill(state.pid, 0);
-        return;
-      }
-    } catch {
-      // 首次启动时尚未写入心跳。
-    }
+    if (livePilot(root, started)?.packageVersion === expected) return;
     if (attempt + 1 < attempts) await delay(500);
   }
   throw new Error('未检测到采集服务的运行心跳，请重新安装');

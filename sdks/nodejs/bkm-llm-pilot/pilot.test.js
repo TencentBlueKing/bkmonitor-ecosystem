@@ -281,6 +281,117 @@ test('日志路径冲突时在卸载旧服务前退出', async (t) => {
   assert.equal(readFileSync(join(cache, 'logs/opencode'), 'utf8'), 'other');
 });
 
+test('新日志目录不可用时不卸载旧服务', async (t) => {
+  const { home, root, cache, path } = sandbox(t);
+  writeFileSync(join(cache, 'config.json'), '{}');
+  writeFileSync(join(cache, 'current'), 'legacy');
+  writeFileSync(join(root, 'logs'), 'other');
+  const execute = t.mock.fn();
+  await assert.rejects(configure(home, { ...options, agents: 'all' }, execute), /logs/);
+  assert.equal(execute.mock.callCount(), 0);
+  assert.ok(!existsSync(path));
+});
+
+test('新服务启动失败时先卸载新服务，再用原版本和配置恢复旧服务', async (t) => {
+  const { home, root, cache } = sandbox(t);
+  const bin = join(home, '.local/bin');
+  const win = process.platform === 'win32';
+  const launcher = join(bin, win ? 'loongsuite-pilot-service.ps1' : 'loongsuite-pilot');
+  const current = join(cache, 'current');
+  const heartbeat = join(cache, 'logs/runtime.json');
+  const legacy = join(cache, 'config.json');
+  const content = '{"agents":{"opencode":{"enabled":true}}}';
+  mkdirSync(bin, { recursive: true });
+  mkdirSync(join(cache, 'logs/opencode'), { recursive: true });
+  writeFileSync(legacy, content);
+  writeFileSync(current, '1.24.0');
+  writeFileSync(
+    heartbeat,
+    JSON.stringify({ status: 'active', packageVersion: '1.24.0', pid: process.pid, updatedAt: new Date() }),
+  );
+  const script = win
+    ? '& node "$PSScriptRoot/boot.cjs" $args[0]'
+    : '#!/bin/sh\nnode "$(dirname "$0")/boot.cjs" "$1"';
+  writeFileSync(launcher, script, { mode: 0o755 });
+  writeFileSync(
+    join(bin, 'boot.cjs'),
+    `
+    const fs = require('node:fs');
+    const root = require('node:path').resolve(__dirname, '../../.loongsuite-pilot');
+    const config = JSON.parse(fs.readFileSync(root + '/config.json'));
+    if (process.argv[2] !== 'start' || !config.agents.opencode.enabled) process.exit(1);
+    const packageVersion = fs.readFileSync(root + '/current', 'utf8');
+    fs.writeFileSync(root + '/logs/runtime.json', JSON.stringify({
+      status: 'active', packageVersion, pid: ${process.pid}, updatedAt: new Date()
+    }));
+  `,
+  );
+  const calls = [];
+  const execute = (target, agents) => {
+    calls.push([target, agents]);
+    const pointer = join(win ? target : cache, 'current');
+    if (agents) {
+      writeFileSync(pointer, 'new');
+      writeFileSync(launcher, 'new');
+      throw new Error('failed');
+    }
+    rmSync(launcher);
+    rmSync(pointer);
+    if (target === cache) rmSync(heartbeat);
+  };
+  await assert.rejects(configure(home, { ...options, agents: 'all' }, execute), /旧版采集服务已恢复/);
+  assert.deepEqual(calls, [
+    [cache, undefined],
+    [root, 'all'],
+    [root, undefined],
+  ]);
+  assert.equal(readFileSync(legacy, 'utf8'), content);
+  assert.equal(readFileSync(launcher, 'utf8'), script);
+  assert.equal(JSON.parse(readFileSync(heartbeat)).packageVersion, '1.24.0');
+  assert.ok(!readdirSync(cache).some((name) => name.startsWith('backup-')));
+});
+
+test('版本部署中断时还原停用的旧安装，不启动服务', async (t) => {
+  const { home, cache } = sandbox(t);
+  const current = join(cache, 'current');
+  const versions = join(cache, 'versions');
+  mkdirSync(versions);
+  writeFileSync(join(versions, 'old'), 'original');
+  writeFileSync(join(cache, 'config.json'), '{"enabled":false}');
+  writeFileSync(current, 'old');
+  const execute = (target) => {
+    if (target === cache) {
+      rmSync(current);
+      rmSync(versions, { recursive: true });
+      return;
+    }
+    mkdirSync(versions);
+    throw new Error('failed');
+  };
+  await assert.rejects(configure(home, options, execute), /已恢复旧配置和日志/);
+  assert.equal(readFileSync(current, 'utf8'), 'old');
+  assert.equal(readFileSync(join(versions, 'old'), 'utf8'), 'original');
+});
+
+test('新服务清理失败时保留旧备份和不含 Token 的停用标记', async (t) => {
+  const { home, root, cache, path } = sandbox(t);
+  const old = join(cache, 'current');
+  const config = '{"agents":{"codex":{"enabled":true}}}';
+  writeFileSync(join(cache, 'config.json'), config);
+  writeFileSync(old, 'legacy');
+  const execute = (target, agents) => {
+    if (target === cache) return rmSync(old);
+    if (!agents) throw new Error('cleanup failed');
+    writeFileSync(join(process.platform === 'win32' ? root : cache, 'current'), 'new');
+    throw new Error('start failed');
+  };
+  await assert.rejects(configure(home, options, execute), /start failed.*未能完整恢复.*cleanup failed/);
+  const backup = readdirSync(cache).find((entry) => entry.startsWith('backup-'));
+  assert.equal(readFileSync(join(cache, backup, 'config.json'), 'utf8'), config);
+  assert.equal(readFileSync(join(cache, backup, 'runtime/current'), 'utf8'), 'legacy');
+  assert.deepEqual(JSON.parse(readFileSync(path)), { bkmLlmPilot: true, enabled: false });
+});
+
 test('旧插件日志不进入新目录，启动失败可原样恢复后重试', async (t) => {
   const { home, cache, root, path } = sandbox(t);
   const legacy = join(cache, 'config.json');
