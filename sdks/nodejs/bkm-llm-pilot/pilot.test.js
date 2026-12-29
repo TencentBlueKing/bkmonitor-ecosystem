@@ -7,15 +7,26 @@
 // specific language governing permissions and limitations under the License.
 
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { command, configure, download, endpointUrl, selection, run, waitForPilot } from './pilot.js';
+import normalizer from './normalizer.mjs';
+import {
+  agentIds,
+  command,
+  configure,
+  download,
+  endpointUrl,
+  selection,
+  run,
+  waitForPilot,
+} from './pilot.js';
 
 const options = {
   endpoint: 'https://collector.example.com/v1/traces',
+  supported: ['antigravity', 'codex', 'copilot', 'cursor', 'cursor-cli', 'dsh', 'hermes-agent', 'trae-agent'],
   agents: ['codex'],
   token: 'test-only',
 };
@@ -28,7 +39,10 @@ function sandbox(t) {
 
 test('首次启动前写入蓝鲸导出策略，未选中的 Agent 默认关闭', (t) => {
   const { root, path } = sandbox(t);
-  const agents = selection('codex, cursor,dsh,hermes-agent,antigravity,cursor');
+  const agents = selection(
+    ['codex', 'cursor', 'dsh', 'hermes-agent', 'antigravity', 'cursor'],
+    options.supported,
+  );
   configure(root, { ...options, agents }, () => {
     const c = JSON.parse(readFileSync(path));
     assert.equal(c.collectLog, true);
@@ -37,6 +51,7 @@ test('首次启动前写入蓝鲸导出策略，未选中的 Agent 默认关闭'
     assert.equal(c.dashboard.enabled, false);
     assert.equal(c.autoUpdate.enabled, false);
     assert.deepEqual(c.otlpTrace, {
+      spanEnrichers: [join(import.meta.dirname, 'normalizer.mjs')],
       endpoint: options.endpoint,
       compression: 'gzip',
       headers: { 'x-bk-token': options.token },
@@ -95,8 +110,10 @@ test('拒绝错误地址、未知 Agent 和空 Token', () => {
     assert.throws(() => endpointUrl(url));
   }
   assert.equal(endpointUrl(options.endpoint), options.endpoint);
-  for (const ids of [undefined, 'codex,', 'codex,typo']) assert.throws(() => selection(ids));
-  assert.deepEqual(selection('cursor-cli'), ['cursor-cli', 'cursor']);
+  for (const ids of [[], ['codex', ''], ['codex', 'typo'], ['all', 'codex']]) {
+    assert.throws(() => selection(ids, options.supported));
+  }
+  assert.deepEqual(selection(['cursor-cli'], options.supported), ['cursor-cli', 'cursor']);
   const result = spawnSync(
     process.execPath,
     ['cli.js', 'install', '--endpoint', options.endpoint, '--agents', 'codex'],
@@ -108,9 +125,9 @@ test('拒绝错误地址、未知 Agent 和空 Token', () => {
 
 test('安装器按平台传入本地包路径，卸载保留数据', () => {
   const file = join(tmpdir(), 'pilot test', 'archive');
-  const unix = command(false, 'installer.sh', file, 'codex');
+  const unix = command(false, 'installer.sh', file, ['codex']);
   assert.match(unix[unix.indexOf('--package-url') + 1], /^file:.*pilot%20test\/archive$/);
-  const win = command(true, 'installer.ps1', file, 'codex');
+  const win = command(true, 'installer.ps1', file, ['codex']);
   assert.equal(win[win.indexOf('-PackageUrl') + 1], file);
   for (const windows of [true, false]) assert.equal(command(windows, 'installer').at(-1), 'uninstall');
 });
@@ -147,6 +164,86 @@ test('额外的托管配置可能改变上报目标，安装前拒绝执行', as
   const { root, path } = sandbox(t);
   mkdirSync(join(root, 'configs/inner'), { recursive: true });
   writeFileSync(join(root, 'configs/inner/data_config.json'), '{}');
-  await assert.rejects(run(root, options), /冲突/);
+  await assert.rejects(run('install', options, root), /冲突/);
   assert.equal(existsSync(path), false);
+});
+
+test('从发行包发现新增的 Agent，忽略其他目录的文件', (t) => {
+  const { root } = sandbox(t);
+  const dir = join(root, 'package', 'agents.d');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(root, 'package', 'package.json'), '{}');
+  for (const id of ['new-client', 'codex']) writeFileSync(join(dir, `${id}.json`), JSON.stringify({ id }));
+  const archive = join(root, 'agents.tar');
+  execFileSync('tar', ['-cf', 'agents.tar', 'package'], { cwd: root });
+  const supported = agentIds(archive);
+  assert.deepEqual(supported, ['codex', 'new-client']);
+  assert.deepEqual(selection(['new-client'], supported), ['new-client']);
+});
+
+test('显式选择 all 时移除范围限制，保留单个客户端的采集策略', (t) => {
+  const { root, path } = sandbox(t);
+  const agents = { dsh: { enabled: false, captureMessageContent: false } };
+  writeFileSync(path, JSON.stringify({ bkmLlmPilot: true, agents }));
+  configure(root, { ...options, agents: selection('all', options.supported) }, () => {
+    const config = JSON.parse(readFileSync(path));
+    assert.deepEqual(config.agents.dsh, { captureMessageContent: false });
+    writeFileSync(path, JSON.stringify({ ...config, dataDir: root }));
+  });
+  assert.equal(JSON.parse(readFileSync(path)).dataDir, undefined);
+  assert.equal(command(true, 'setup', 'package.zip', 'all').at(-1), '-AllAgents');
+  assert.equal(command(false, 'setup', 'package.tar.gz', 'all').at(-1), '--all-agents');
+  configure(root, options, () => {});
+  assert.equal(JSON.parse(readFileSync(path)).agents.dsh.enabled, false);
+});
+
+test('配置文件和命令行参数互斥，错误信息不泄漏 Token', (t) => {
+  const { path } = sandbox(t);
+  for (const [body, args] of [
+    ['{"token":"test-only"', []],
+    [JSON.stringify(options), ['--agents', 'all']],
+    [JSON.stringify({ ...options, agents: [] }), []],
+  ]) {
+    writeFileSync(path, body);
+    const result = spawnSync(process.execPath, ['cli.js', 'install', '--config', path, ...args], {
+      encoding: 'utf8',
+    });
+    assert.equal(result.status, 1);
+    assert.doesNotMatch(result.stderr, /test-only/);
+  }
+});
+
+test('补齐标准属性，保留零值、已有字段和原始输入', () => {
+  const attributes = Object.freeze({
+    'gen_ai.session.id': 'session',
+    'gen_ai.conversation.id': 'conversation',
+    'gen_ai.user.id': 'user',
+    'gen_ai.system': 'provider',
+    'gen_ai.usage.cache_creation.input_tokens': 0,
+    'gen_ai.response.time_to_first_token': 250_000_000,
+    'gen_ai.tool.type': 'custom',
+  });
+  assert.deepEqual(normalizer.enrich({ attributes }), {
+    'user.id': 'user',
+    'gen_ai.provider.name': 'provider',
+    'gen_ai.usage.cache_write.input_tokens': 0,
+    'gen_ai.response.time_to_first_chunk': 0.25,
+    'gen_ai.tool.type': 'function',
+  });
+});
+
+test('统一结束原因和消息类型，单个消息解析失败不影响其他字段', () => {
+  const messages = '[{"finish_reason":"tool_calls","parts":[{"type":"base64_blob","content":"AA=="}]}]';
+  const attributes = {
+    'gen_ai.response.finish_reasons': ['tool_use', 'end_turn', 'MAX_TOKENS', 'unknown'],
+    'gen_ai.output.messages': messages,
+    'gen_ai.input.messages': '[{"finish_reason":',
+    'gen_ai.tool.type': 'extension',
+    'gen_ai.response.time_to_first_chunk': 0,
+    'gen_ai.response.time_to_first_token': 10,
+  };
+  assert.deepEqual(normalizer.enrich({ attributes }), {
+    'gen_ai.response.finish_reasons': ['tool_call', 'stop', 'length', 'unknown'],
+    'gen_ai.output.messages': '[{"finish_reason":"tool_call","parts":[{"type":"blob","content":"AA=="}]}]',
+  });
 });

@@ -4,7 +4,9 @@ on:
   pull_request:
     paths: &pilot-paths
       - "sdks/nodejs/bkm-llm-pilot/**"
-      - ".github/workflows/bkm-llm-pilot-ci.yml"
+      - "templates/js/bkm-llm-pilot/**"
+      - ".github/workflows/bkm-llm-pilot-*.yml"
+      - ".github/release-drafter-bkm-llm-pilot.yml"
   push:
     branches: [master]
     paths: *pilot-paths

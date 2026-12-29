@@ -9,7 +9,7 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
@@ -22,19 +22,24 @@ const hashes = {
   'loongsuite-pilot.zip': 'acd7a81bb81f9494371561a002a2cbe59c34e0b4e4538ceb37c0f25e7171991e',
 };
 
-// 与固定版本的 agents.d 一致。Pilot 探测失败时会默认开启未声明的 Agent。
-const agentIds = `
-  antigravity antigravity-cli claude-code codebuddy-ide codex copilot cursor cursor-cli doubao doubao-work
-  dsh grok-build hermes-agent kiro-cli mimo-code openclaw opencode pi-coding-agent qoder qoder-cn
-  qoder-jetbrains qoder-work qoder-work-cn qwen-code-cli qwen-work-cn trae-agent trae-cn workbuddy workbuddy-ai
-`
-  .trim()
-  .split(/\s+/);
+const rootDir = join(homedir(), '.loongsuite-pilot');
+const windows = process.platform === 'win32';
 
-export function selection(agents) {
-  const ids = new Set(agents?.split(',').map((id) => id.trim()));
-  if (!ids.size || [...ids].some((id) => !agentIds.includes(id))) {
-    throw new Error('请用 --agents 指定有效的 Agent ID');
+// 从校验过的发行包读取定义，覆盖尚未在本机安装的客户端。
+export function agentIds(archive) {
+  // Windows 自带的 tar 支持 ZIP，PATH 中的 GNU tar 未必支持。
+  const tar = windows ? join(process.env.SystemRoot, 'System32', 'tar.exe') : 'tar';
+  const entries = execFileSync(tar, ['-tf', archive], { encoding: 'utf8' });
+  const ids = [...entries.matchAll(/^[^/]+\/agents\.d\/([^/\r\n]+)\.json\r?$/gm)].map((match) => match[1]);
+  if (!ids.length) throw new Error('未找到可用的 Agent 定义');
+  return ids.sort();
+}
+
+export function selection(agents, supported) {
+  if (agents === 'all') return agents;
+  const ids = new Set(agents);
+  if (!ids.size || [...ids].some((id) => !supported.includes(id))) {
+    throw new Error('请用 bkm-llm-pilot agents 查看可用的 Agent ID');
   }
   // Cursor 桌面端和 CLI 共用一组 Hook。
   if (ids.has('cursor-cli') || ids.has('cursor')) ids.add('cursor').add('cursor-cli');
@@ -42,7 +47,7 @@ export function selection(agents) {
 }
 
 export function endpointUrl(value) {
-  const url = URL.parse(value);
+  const url = typeof value === 'string' && URL.parse(value);
   const http = url && ['http:', 'https:'].includes(url.protocol);
   if (!http || url.username || url.password || /[?#]/.test(value)) {
     throw new Error('请提供不含凭据、查询参数或片段的 OTLP/HTTP 地址');
@@ -50,8 +55,14 @@ export function endpointUrl(value) {
   return url.href;
 }
 
-function settings(current, { endpoint, agents, token }) {
-  const policies = agentIds.map((id) => [id, { ...current.agents?.[id], enabled: agents.includes(id) }]);
+function settings(current, { endpoint, agents, token, supported }) {
+  // 探测失败时安装器默认启用未声明的 Agent，启动前先写入完整的选择范围。
+  const policies = supported.map((id) => {
+    const policy = { ...current.agents?.[id] };
+    if (agents === 'all') delete policy.enabled;
+    else policy.enabled = agents.includes(id);
+    return [id, policy];
+  });
   return {
     ...current,
     bkmLlmPilot: true,
@@ -62,17 +73,22 @@ function settings(current, { endpoint, agents, token }) {
     dashboard: { ...current.dashboard, enabled: false },
     autoUpdate: { enabled: false },
     serviceNamePrefix: 'bkm-llm-pilot',
-    otlpTrace: { endpoint, headers: { 'x-bk-token': token }, compression: 'gzip' },
+    otlpTrace: {
+      endpoint,
+      headers: { 'x-bk-token': token },
+      compression: 'gzip',
+      spanEnrichers: [join(import.meta.dirname, 'normalizer.mjs')],
+    },
   };
 }
 
 export async function download(dir, name) {
   const url = `https://github.com/alibaba/loongsuite-pilot/releases/download/v${version}/${name}`;
   const response = await fetch(url, { signal: AbortSignal.timeout(120_000) });
-  if (!response.ok) throw new Error(`${name} 下载失败，HTTP ${response.status}`);
+  if (!response.ok) throw new Error(`安装文件下载失败，HTTP ${response.status}`);
   const data = Buffer.from(await response.arrayBuffer());
   if (createHash('sha256').update(data).digest('hex') !== hashes[name]) {
-    throw new Error(`${name} SHA-256 校验失败`);
+    throw new Error('安装文件 SHA-256 校验失败');
   }
   const file = join(dir, name);
   writeFileSync(file, data);
@@ -91,12 +107,10 @@ export function command(windows, script, archive, agents) {
   const args = windows ? powershell : ['bash'];
   if (!archive) return [...args, script, 'uninstall'];
   args.push(script, 'install');
-  if (windows) {
-    args.push('-Version', version, '-PackageUrl', archive, '-Agents', agents, '-PreferSystemNode');
-  } else {
-    args.push('--version', version, '--package-url', pathToFileURL(archive).href);
-    args.push('--agents', agents, '--prefer-system-node');
-  }
+  if (windows) args.push('-Version', version, '-PackageUrl', archive, '-PreferSystemNode');
+  else args.push('--version', version, '--package-url', pathToFileURL(archive).href, '--prefer-system-node');
+  if (agents === 'all') args.push(windows ? '-AllAgents' : '--all-agents');
+  else args.push(windows ? '-Agents' : '--agents', agents.join(','));
   return args;
 }
 
@@ -116,7 +130,7 @@ function readConfig(path) {
     return { content, config: JSON.parse(content) };
   } catch (error) {
     if (error.code === 'ENOENT') return { config: {} };
-    throw new Error('无法读取 Pilot 配置，请检查 config.json');
+    throw new Error('无法读取采集配置，请检查 config.json');
   }
 }
 
@@ -134,6 +148,12 @@ export function configure(root, options, execute) {
   save(path, `${JSON.stringify(settings(config, options), null, 2)}\n`);
   try {
     execute();
+    // 安装器会回填默认目录，无需将它固化到配置中。
+    const installed = readConfig(path).config;
+    if (installed.dataDir === root) {
+      delete installed.dataDir;
+      save(path, `${JSON.stringify(installed, null, 2)}\n`);
+    }
   } catch (error) {
     if (content === undefined) rmSync(path, { force: true });
     else save(path, content);
@@ -156,24 +176,39 @@ export async function waitForPilot(root, started, attempts = 20) {
     }
     if (attempt + 1 < attempts) await delay(500);
   }
-  throw new Error('未检测到 Pilot 运行心跳，请执行 loongsuite-pilot status 检查服务');
+  throw new Error('未检测到采集服务的运行心跳，请重新安装');
 }
 
-export async function run(root, options) {
+export async function run(action, options, root = rootDir) {
+  if (action === 'status') {
+    const { config } = readConfig(join(root, 'config.json'));
+    if (config?.bkmLlmPilot !== true) throw new Error('未安装采集服务');
+    return waitForPilot(root, Date.now() - 90_000, 1);
+  }
   const overrides = /^(AGENT_DATA_COLLECTION_CONFIG$|HTTP_REPORT_URL$|LOONGSUITE_(PILOT|SLS)_)/i;
   const conflict = Object.keys(process.env).some((key) => overrides.test(key) && process.env[key]);
-  if (conflict || existsSync(join(root, 'configs/inner/data_config.json'))) {
-    throw new Error('检测到其他 Pilot 配置或环境变量，请先解除冲突');
+  if (action !== 'agents' && (conflict || existsSync(join(root, 'configs/inner/data_config.json')))) {
+    throw new Error('检测到其他采集配置或环境变量，请先解除冲突');
   }
-  const windows = process.platform === 'win32';
   const dir = mkdtempSync(join(tmpdir(), 'bkm-llm-pilot-'));
   try {
-    const script = await download(dir, windows ? 'installer.ps1' : 'installer.sh');
     const name = windows ? 'loongsuite-pilot.zip' : 'loongsuite-pilot.tar.gz';
-    const archive = options && (await download(dir, name));
-    const [program, ...args] = command(windows, script, archive, options?.agents.join(','));
+    const archive = action === 'uninstall' ? undefined : await download(dir, name);
+    if (archive) {
+      const supported = agentIds(archive);
+      if (action === 'agents') return supported;
+      options = { ...options, agents: selection(options.agents, supported), supported };
+    }
+    const script = await download(dir, windows ? 'installer.ps1' : 'installer.sh');
+    const [program, ...args] = command(windows, script, archive, options?.agents);
     const started = Date.now();
-    configure(root, options, () => execFileSync(program, args, { stdio: ['ignore', 'inherit', 'inherit'] }));
+    configure(root, options, () => {
+      try {
+        execFileSync(program, args, { stdio: 'ignore' });
+      } catch (error) {
+        throw new Error(`采集服务${options ? '安装' : '卸载'}失败（${error.code || error.status}）`);
+      }
+    });
     if (options) await waitForPilot(root, started);
   } finally {
     rmSync(dir, { recursive: true, force: true });

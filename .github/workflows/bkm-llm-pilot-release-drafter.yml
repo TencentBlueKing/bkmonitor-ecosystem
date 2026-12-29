@@ -1,0 +1,61 @@
+name: "@blueking/bkm-llm-pilot - Release Drafter"
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - "sdks/nodejs/bkm-llm-pilot/**"
+      - ".github/release-drafter-bkm-llm-pilot.yml"
+      - ".github/workflows/bkm-llm-pilot-release-drafter.yml"
+  pull_request_target:
+    branches: [master]
+    types: [opened, reopened, synchronize, edited]
+    paths:
+      - "sdks/nodejs/bkm-llm-pilot/**"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  autolabel:
+    if: github.event_name == 'pull_request_target'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      # 只读取默认分支的配置，不检出 PR 代码。
+      - uses: release-drafter/release-drafter/autolabeler@219950ee989b0cc9e6515de35a006bb6686309b7 # v8
+        with:
+          config-name: release-drafter-bkm-llm-pilot.yml
+
+  draft:
+    if: github.event_name != 'pull_request_target' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    concurrency: bkm-llm-pilot-release-draft
+    permissions:
+      contents: write
+      pull-requests: read
+    steps:
+      - name: Set the version and comparison base for the first stable release
+        id: baseline
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          stable="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" \
+            --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name | select(startswith("sdks/nodejs/bkm-llm-pilot/v"))')"
+          if [[ -z "$stable" ]]; then
+            version="$(gh api "repos/$GITHUB_REPOSITORY/contents/sdks/nodejs/bkm-llm-pilot/package.json?ref=$GITHUB_SHA" \
+              -H 'Accept: application/vnd.github.raw+json' --jq '.version | split("-")[0]')"
+            echo "version=$version" >> "$GITHUB_OUTPUT"
+            # 从 PR #71 的基线开始比较，确保首版包含首次接入。
+            echo "from=c9b6d9d3107a61f6670262c349bac0d38ed0dfa5" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: release-drafter/release-drafter@219950ee989b0cc9e6515de35a006bb6686309b7 # v8
+        with:
+          config-name: release-drafter-bkm-llm-pilot.yml
+          commitish: master
+          version: ${{ steps.baseline.outputs.version }}
+          from: ${{ steps.baseline.outputs.from }}

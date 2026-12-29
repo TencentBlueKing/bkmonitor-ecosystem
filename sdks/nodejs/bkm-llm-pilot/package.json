@@ -1,7 +1,7 @@
 {
   "name": "@blueking/bkm-llm-pilot",
   "version": "0.1.0",
-  "description": "Install LoongSuite Pilot for BlueKing Monitor APM.",
+  "description": "Send local AI agent traces to BlueKing Monitor APM.",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -12,6 +12,6 @@
   "engines": { "node": ">=22.13" },
   "type": "module",
   "bin": { "bkm-llm-pilot": "cli.js" },
-  "files": ["cli.js", "pilot.js"],
+  "files": ["cli.js", "pilot.js", "normalizer.mjs"],
   "scripts": { "test": "node --test" }
 }

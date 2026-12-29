@@ -1,42 +1,47 @@
 # @blueking/bkm-llm-pilot
 
-使用 [LoongSuite Pilot](https://github.com/alibaba/loongsuite-pilot/releases/tag/v1.25.1) 采集本机 Agent 会话，通过 OTLP/HTTP 上报到蓝鲸 APM。一个安装命令可以接入多个 Agent。
+采集本机 Agent 的会话、模型调用和工具调用，通过 OTLP/HTTP 上报到蓝鲸 APM。创建应用和查看数据见[接入指南](https://github.com/TencentBlueKing/bkmonitor-ecosystem/blob/master/docs/open/js/bkm-llm-pilot/README.md)。
 
 ## 0x01 安装
 
-准备 Node.js 22.13+、npm 和蓝鲸 APM 应用的上报地址、Token。迁移前先停用同一 Agent 的旧采集插件，避免重复上报。安装和卸载需要访问 GitHub Releases。
+准备 Node.js `22.13+`、npm 和 tar。安装、查看支持列表和卸载需要访问 GitHub Releases。使用运行客户端的系统账户执行以下命令。
 
-在本目录打包并安装命令行工具，将下方地址换成应用的 OTLP/HTTP 地址，按需选择 Agent。
-
-```bash
-npm pack
-npm install -g ./blueking-bkm-llm-pilot-0.1.0.tgz
-bkm-llm-pilot install --endpoint https://collector.example.com --agents codex,cursor,dsh,hermes-agent,antigravity
+```shell
+npm install -g @blueking/bkm-llm-pilot
+bkm-llm-pilot agents
 ```
 
-按提示输入 Token，终端不会回显。自动化安装可通过标准输入传入一行 Token。地址可以包含 `/v1/traces`。重新执行安装命令可更换应用或调整采集范围，`--agents` 每次都传入完整列表。
+从列表中选择 Agent ID。确认对话、代码和工具参数允许上报，并停用同一客户端的旧采集插件。将示例地址替换为应用的 OTLP/HTTP 地址，按提示输入 Token。
 
-| 客户端 | Agent ID | 接入方式 |
-| --- | --- | --- |
-| Codex | `codex` | 读取会话记录，桌面端首次使用时需信任 Hook |
-| Cursor | `cursor` | 桌面端和 CLI 共用 Hook，同时启用 |
-| DeepSeek Harness | `dsh` | 加载 Pilot 插件 |
-| Hermes Agent | `hermes-agent` | 通过 Hermes CLI 启用插件 |
-| Antigravity | `antigravity` | 读取本地会话数据库和对话记录 |
+```shell
+bkm-llm-pilot install --endpoint https://collector.example.com --agents codex,antigravity
+bkm-llm-pilot status
+```
 
-安装器使用当前用户的 `~/.loongsuite-pilot/config.json`，其中包含明文 Token。已有独立 Pilot 配置时会停止安装。采集内容可能包含对话和工具参数，请确认所选 Agent 的数据允许上报。
+重启所选客户端并发起新对话。在蓝鲸 APM 的 **LLM 观测** 页面按服务名查询，例如 `bkm-llm-pilot-codex`。
 
-## 0x02 验证
+## 0x02 配置
 
-重新打开终端，执行 `loongsuite-pilot status` 确认服务运行。重启所选客户端并完成一次新对话，在蓝鲸 APM 中按服务名查询 Trace，例如 `bkm-llm-pilot-codex`。Hermes 对应的服务名为 `bkm-llm-pilot-hermes`。
+重新执行 `install` 可以更换应用或调整采集范围。每次传入完整的 Agent ID 列表，多个 ID 用英文逗号分隔。指定 `--agents all` 会自动接入当前及后续安装的所有受支持客户端。
 
-默认启用 `collectTrace` 和 `collectLog`，关闭本地面板、菜单栏和自动更新。Trace 使用 gzip 压缩，Token 通过 `x-bk-token` 请求头发送。`collectLog` 控制 Pilot 的 SLS 日志导出，本工具仅配置蓝鲸 Trace 目的地。
+也可以将以下内容保存为 `config.json`，执行 `bkm-llm-pilot install --config config.json`。
+
+```json
+{
+  "endpoint": "https://collector.example.com",
+  "agents": ["codex", "antigravity"]
+}
+```
+
+`endpoint` 可包含 `/v1/traces`。`agents` 可填写 ID 数组或字符串 `"all"`。可选字段 `token` 省略时，从标准输入读取一行 Token，交互输入不回显。采集服务在本地保存明文 Token。
+
+上报默认使用 gzip 压缩，通过 `x-bk-token` 请求头传递 Token。默认关闭本地面板、菜单栏和自动更新。
 
 ## 0x03 卸载
 
-先卸载 Pilot 服务和接入插件，再移除命令行工具。Pilot 会保留本地配置（含 Token）和日志。
+先卸载采集服务和接入插件，再移除命令行工具。本地配置（含 Token）和日志会保留。
 
-```bash
+```shell
 bkm-llm-pilot uninstall
 npm uninstall -g @blueking/bkm-llm-pilot
 ```
