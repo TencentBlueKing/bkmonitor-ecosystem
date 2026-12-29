@@ -29,7 +29,7 @@ bkm-llm-pilot status
 | --- | --- | --- |
 | `--endpoint` | 调用链上报地址 | 国内站点请填写「`<OTLP_ENDPOINT>`」，<br />其他环境、跨云场景请按页面接入指引填写。 |
 | `--token` | 应用 Token | 替换前文提及的应用 `TOKEN` |
-| `--service-name` | 服务名（可选） | 请填写为 `coding-assistant` |
+| `--service-name` | 服务名（可选） | 请填写为 `coding-assistant`。<br />默认为 `bkm-llm-pilot-<Agent 类型>`，如 `bkm-llm-pilot-codex`。 |
 | `--agents` | Agent 代号 | 必填。多个代号用英文逗号分隔，`all` 自动发现本机客户端。 |
 
 ## 0x02 支持的 Agent
