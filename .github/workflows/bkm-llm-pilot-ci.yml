@@ -41,3 +41,13 @@ jobs:
           npm pack
           npm install --global --ignore-scripts ./blueking-bkm-llm-pilot-*.tgz
           bkm-llm-pilot --help
+      - name: Verify Windows service lifecycle
+        if: runner.os == 'Windows'
+        timeout-minutes: 6
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          bkm-llm-pilot.cmd install --endpoint http://127.0.0.1:4318 --token test-only
+          bkm-llm-pilot.cmd status
+          bkm-llm-pilot.cmd uninstall
+          if (Test-Path "$HOME/.bkm-llm-pilot/current") { throw 'Pilot is still installed' }
