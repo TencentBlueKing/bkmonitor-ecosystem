@@ -8,7 +8,16 @@
 
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -132,11 +141,26 @@ test('安装器按平台传入本地包路径，卸载保留数据', () => {
   for (const windows of [true, false]) assert.equal(command(windows, 'installer').at(-1), 'uninstall');
 });
 
-test('校验失败时不落盘或执行安装器', async (t) => {
+test('校验失败时不保留安装器或临时文件', async (t) => {
   const { root } = sandbox(t);
   t.mock.method(globalThis, 'fetch', async () => new Response('invalid'));
   await assert.rejects(download(root, 'installer.sh'), /SHA-256/);
-  assert.equal(existsSync(join(root, 'installer.sh')), false);
+  assert.deepEqual(readdirSync(root), []);
+});
+
+test('下载中断时清理不完整的文件', async (t) => {
+  const { root } = sandbox(t);
+  const body = new ReadableStream({
+    start(controller) {
+      controller.enqueue(new Uint8Array([1, 2, 3]));
+    },
+    pull(controller) {
+      controller.error(new Error('interrupted'));
+    },
+  });
+  t.mock.method(globalThis, 'fetch', async () => new Response(body));
+  await assert.rejects(download(root, 'installer.sh'), /interrupted/);
+  assert.deepEqual(readdirSync(root), []);
 });
 
 test('检查当前版本的运行心跳，忽略上次进程的状态', async (t) => {
@@ -246,4 +270,63 @@ test('统一结束原因和消息类型，单个消息解析失败不影响其�
     'gen_ai.response.finish_reasons': ['tool_call', 'stop', 'length', 'unknown'],
     'gen_ai.output.messages': '[{"finish_reason":"tool_call","parts":[{"type":"blob","content":"AA=="}]}]',
   });
+});
+
+test('标准消息和结束原因无需解析或复制，即使正文含有旧字段示例', (t) => {
+  const text = `${'x'.repeat(1024 * 1024)}{"finish_reason":"tool_use","type":"base64_blob"}`;
+  const message = { role: 'assistant', parts: [{ type: 'text', content: text }] };
+  message['finish_reason'] = 'stop';
+  const attributes = Object.freeze({
+    'gen_ai.output.messages': JSON.stringify([message]),
+    'gen_ai.response.finish_reasons': Object.freeze(['stop', 'tool_call']),
+  });
+  const parse = t.mock.method(JSON, 'parse');
+  const stringify = t.mock.method(JSON, 'stringify');
+  assert.equal(normalizer.enrich({ attributes }), undefined);
+  assert.equal(parse.mock.callCount(), 0);
+  assert.equal(stringify.mock.callCount(), 0);
+});
+
+test('工具参数里的同名字段保持原样，不重新序列化消息', (t) => {
+  const raw = '[ { "parts": [{"type":"tool_call","arguments":{"finish_reason":"tool_use"}}] } ]';
+  const attributes = { 'gen_ai.input.messages': raw };
+  const stringify = t.mock.method(JSON, 'stringify');
+  assert.equal(normalizer.enrich({ attributes }), undefined);
+  assert.equal(stringify.mock.callCount(), 0);
+});
+
+test('处理转义、空白和多个候选值，只更新需要转换的属性', () => {
+  const raw = '[{"finish_reason":"stop"}, {"finish_reason" : "tool\\u005fuse"}]';
+  const attributes = {
+    'gen_ai.output.messages': raw,
+    'gen_ai.response.finish_reasons': ['stop'],
+    'gen_ai.session.id': 's',
+  };
+  assert.deepEqual(normalizer.enrich({ attributes }), {
+    'gen_ai.conversation.id': 's',
+    'gen_ai.output.messages': '[{"finish_reason":"stop"},{"finish_reason":"tool_call"}]',
+  });
+  assert.equal(attributes['gen_ai.output.messages'], raw);
+});
+
+test('分别识别旧版结束原因和顶层图片类型', () => {
+  const attributes = {
+    'gen_ai.output.messages': '[{"finish_reason" : "max_tokens"}]',
+    'gen_ai.system_instructions': '[{"type":"base64_blob"}]',
+  };
+  assert.deepEqual(normalizer.enrich({ attributes }), {
+    'gen_ai.output.messages': '[{"finish_reason":"length"}]',
+    'gen_ai.system_instructions': '[{"type":"blob"}]',
+  });
+});
+
+test('标量结束原因和供应商特有字段仍映射到标准数组', () => {
+  for (const [attributes, expected] of [
+    [{ 'gen_ai.response.finish_reasons': 'stop' }, ['stop']],
+    [{ 'gen_ai.response.finish_reasons': [0, 'tool_calls'] }, ['0', 'tool_call']],
+    [{ 'anthropic.message.stop_reason': 'end_turn' }, ['stop']],
+    [{ 'anthropic.message.stop_reason': ['stop'] }, ['stop']],
+  ]) {
+    assert.deepEqual(normalizer.enrich({ attributes }), { 'gen_ai.response.finish_reasons': expected });
+  }
 });

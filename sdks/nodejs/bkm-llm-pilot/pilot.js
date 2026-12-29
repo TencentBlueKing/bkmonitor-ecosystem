@@ -8,9 +8,20 @@
 
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  createWriteStream,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 
@@ -85,14 +96,20 @@ function settings(current, { endpoint, agents, token, supported }) {
 export async function download(dir, name) {
   const url = `https://github.com/alibaba/loongsuite-pilot/releases/download/v${version}/${name}`;
   const response = await fetch(url, { signal: AbortSignal.timeout(120_000) });
-  if (!response.ok) throw new Error(`安装文件下载失败，HTTP ${response.status}`);
-  const data = Buffer.from(await response.arrayBuffer());
-  if (createHash('sha256').update(data).digest('hex') !== hashes[name]) {
-    throw new Error('安装文件 SHA-256 校验失败');
-  }
+  if (!response.ok || !response.body) throw new Error(`安装文件下载失败，HTTP ${response.status}`);
   const file = join(dir, name);
-  writeFileSync(file, data);
-  return file;
+  const temp = `${file}.part`;
+  const hash = createHash('sha256');
+  try {
+    const source = Readable.fromWeb(response.body);
+    source.on('data', (chunk) => hash.update(chunk));
+    await pipeline(source, createWriteStream(temp, { mode: 0o600 }));
+    if (hash.digest('hex') !== hashes[name]) throw new Error('安装文件 SHA-256 校验失败');
+    renameSync(temp, file);
+    return file;
+  } finally {
+    rmSync(temp, { force: true });
+  }
 }
 
 export function command(windows, script, archive, agents) {
