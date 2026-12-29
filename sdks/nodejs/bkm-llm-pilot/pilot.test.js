@@ -457,17 +457,23 @@ test('兼容写入默认日志路径的插件，切换范围和卸载时只移�
   assert.ok(existsSync(join(own, 'event.jsonl')));
 });
 
-test('Windows 安装和卸载共用蓝鲸缓存目录', { skip: process.platform !== 'win32' }, (t) => {
+test('Windows 可解压 ZIP，安装和卸载共用蓝鲸缓存目录', { skip: process.platform !== 'win32' }, (t) => {
   const { home, root } = sandbox(t);
   const script = join(home, 'installer.ps1');
+  const archive = join(home, 'package.zip');
   writeFileSync(
     script,
     `param($Action, $DataDir, $Version, $PackageUrl, [switch]$PreferSystemNode, [switch]$AllAgents)
+$ErrorActionPreference = 'Stop'
 if ($env:LOONGSUITE_PILOT_CACHE_DIR -ne $DataDir) { exit 1 }
+if ($PackageUrl) { Expand-Archive -LiteralPath $PackageUrl -DestinationPath $DataDir -Force }
 Set-Content -Path (Join-Path $DataDir $Action) -Value 'ok'
 `,
   );
-  runInstaller(root, script, 'package.zip', 'all');
+  const tar = join(process.env.SystemRoot, 'System32', 'tar.exe');
+  execFileSync(tar, ['-acf', archive, 'installer.ps1'], { cwd: home });
+  runInstaller(root, script, archive, 'all');
+  assert.ok(existsSync(join(root, 'installer.ps1')));
   runInstaller(root, script);
   assert.ok(existsSync(join(root, 'install')));
   assert.ok(existsSync(join(root, 'uninstall')));

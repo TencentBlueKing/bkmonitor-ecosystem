@@ -259,7 +259,7 @@ function preserveRuntime(cache, backup, previous) {
     if (!previous) return;
     const started = Date.now();
     const [program, ...args] = windows ? [...powershell, launcher] : [launcher];
-    execFileSync(program, [...args, 'start'], { stdio: 'ignore' });
+    execFileSync(program, [...args, 'start'], { stdio: 'ignore', env: serviceEnv(cache) });
     await waitForPilot(cache, started, 20, previous.packageVersion);
   };
 }
@@ -386,13 +386,21 @@ exec "$HOME/${pilotDir}/bin/loongsuite-pilot" "$@"
   execFileSync(launcher, ['start'], { stdio: 'ignore', env: { ...process.env, HOME: home } });
 }
 
+function serviceEnv(root) {
+  const env = { ...process.env, LOONGSUITE_PILOT_DATA_DIR: root };
+  if (windows) {
+    // Windows 卸载会清空缓存目录，避免误删其他安装。
+    env.LOONGSUITE_PILOT_CACHE_DIR = root;
+    // 让 Windows PowerShell 5.1 加载自己的 Expand-Archive，避免继承 PowerShell 7 的模块。
+    delete env.PSModulePath;
+  }
+  return env;
+}
+
 export function runInstaller(root, script, archive, agents) {
   const [program, ...args] = command(windows, script, root, archive, agents);
-  // Windows 卸载会清空独立的缓存目录，不能让它指向其他安装的默认目录。
-  const env = { ...process.env, LOONGSUITE_PILOT_DATA_DIR: root };
-  if (windows) env.LOONGSUITE_PILOT_CACHE_DIR = root;
   try {
-    execFileSync(program, args, { stdio: 'ignore', env });
+    execFileSync(program, args, { stdio: 'ignore', env: serviceEnv(root) });
     if (archive && !windows) startUnixService(dirname(root));
   } catch (error) {
     throw new Error(`采集服务${archive ? '安装' : '卸载'}失败（${error.code || error.status}）`);
