@@ -44,6 +44,7 @@ const hashes = {
 
 const dataDir = '.bkm-llm-pilot';
 const pilotDir = '.loongsuite-pilot';
+const heartbeatTimeout = 90_000;
 const windows = process.platform === 'win32';
 
 // 从校验过的发行包读取定义，覆盖尚未在本机安装的客户端。
@@ -227,8 +228,20 @@ function legacyConfig(cache, installing) {
   return readConfig(path).config;
 }
 
+// 心跳过期时，不能把仍在运行的旧服务当成已停机。
+function legacyService(cache, legacy) {
+  if (!legacy || legacy.enabled === false) return;
+  const state = livePilot(cache);
+  if (state && Date.parse(state.updatedAt) >= Date.now() - heartbeatTimeout) return state;
+  const file = join(cache, 'loongsuite-pilot.pid');
+  const pid = existsSync(file) && Number(readFileSync(file, 'utf8'));
+  if (state || isRunning(pid)) {
+    throw new Error('无法确认旧版 Pilot 的运行状态，请稍后重试');
+  }
+}
+
 // 旧版卸载器会删除运行文件和启动器。仅在迁移期间保留副本，避免回滚时下载或替换版本。
-function preserveRuntime(cache, backup, previous) {
+function preserveRuntime(cache, runtime, previous) {
   const bin = join(dirname(cache), '.local/bin');
   const launcher = join(bin, windows ? 'loongsuite-pilot-service.ps1' : 'loongsuite-pilot');
   if (previous && (!existsSync(launcher) || !existsSync(join(cache, 'current')))) {
@@ -242,13 +255,8 @@ function preserveRuntime(cache, backup, previous) {
     for (const suffix of ['.cmd', '-layout.json', '.ps1']) paths.push(join(bin, `loongsuite-pilot${suffix}`));
   }
   const clone = { recursive: true, verbatimSymlinks: true, mode: constants.COPYFILE_FICLONE };
-  const saved = new Map();
-  for (const path of paths) {
-    if (!existsSync(path)) continue;
-    const copy = join(backup, 'runtime', basename(path));
-    cpSync(path, copy, clone);
-    saved.set(path, copy);
-  }
+  const saved = paths.filter(existsSync).map((path) => [path, join(runtime, basename(path))]);
+  for (const [path, copy] of saved) cpSync(path, copy, clone);
   return async () => {
     if (previous && livePilot(cache)?.pid === previous.pid) return;
     for (const [path, copy] of saved) {
@@ -265,7 +273,7 @@ function preserveRuntime(cache, backup, previous) {
 }
 
 // 默认目录仍是插件的写入路径，移走旧日志，避免把历史事件上报到新应用。
-async function backupLegacy(cache, root, execute, rollback, previous) {
+async function backupLegacy({ cache, root, execute, rollback, previous, content }) {
   const dirs = pluginIds.filter((id) => {
     const dir = join(cache, 'logs', id);
     const stat = lstatSync(dir, { throwIfNoEntry: false });
@@ -274,10 +282,16 @@ async function backupLegacy(cache, root, execute, rollback, previous) {
     throw new Error(`请检查旧版 Pilot 的 ${id} 日志目录`);
   });
   const backup = mkdtempSync(join(cache, 'backup-'));
+  const runtime = join(backup, 'runtime');
   rollback.push(() => {
-    rmSync(join(backup, 'runtime'), { recursive: true, force: true });
+    rmSync(runtime, { recursive: true, force: true });
     rmdirSync(backup);
   });
+  // 仅在回滚未完成时保留上次卸载留下的蓝鲸配置。
+  if (content !== undefined) {
+    mkdirSync(runtime);
+    save(join(runtime, 'bkm-config.json'), content);
+  }
   const move = (source, name) => {
     const target = join(backup, name);
     renameSync(source, target);
@@ -285,7 +299,7 @@ async function backupLegacy(cache, root, execute, rollback, previous) {
   };
   // 先用旧数据目录正常卸载，清理共享服务和客户端 Hook，保留数据。
   if (previous || existsSync(join(cache, 'current'))) {
-    rollback.push(preserveRuntime(cache, backup, previous));
+    rollback.push(preserveRuntime(cache, runtime, previous));
     await execute(cache);
   }
   for (const id of dirs) move(join(cache, 'logs', id), id);
@@ -308,6 +322,7 @@ export async function configure(home, options, execute) {
   if (!options) return withPluginLogs(root, cache, [], () => execute(root));
 
   const agents = selection(options.agents, options.supported, legacy);
+  const previous = legacyService(cache, legacy);
   // 切换服务前先确认日志目录可写，避免因路径冲突中断原有采集。
   const plugins = pluginIds.filter((id) => agents === 'all' || agents.includes(id));
   const logs = join(root, 'logs');
@@ -316,24 +331,23 @@ export async function configure(home, options, execute) {
     accessSync(dir, constants.W_OK);
   }
   const saveConfig = (value) => save(path, `${JSON.stringify(value, null, 2)}\n`);
+  const disable = () => saveConfig({ bkmLlmPilot: true, enabled: false });
   saveConfig(settings(config, { ...options, agents }, root));
-  const previous = legacy && legacy.enabled !== false && livePilot(cache);
   const rollback = [];
   let backup;
   try {
-    if (legacy) backup = await backupLegacy(cache, root, execute, rollback, previous);
+    if (legacy) backup = await backupLegacy({ cache, root, execute, rollback, previous, content });
     await withPluginLogs(root, cache, plugins, () => execute(root, agents));
   } catch (error) {
     try {
-      const deployed = (!legacy || backup) && existsSync(current);
-      if (content !== undefined) save(path, content);
-      else if (deployed) saveConfig({ bkmLlmPilot: true, enabled: false });
-      else rmSync(path, { force: true });
-      // 新旧安装共用启动器。清理失败时保留备份和停用标记，避免两个服务同时运行。
-      if (backup && deployed) {
+      // 新旧服务共用启动器。先停用并清理新服务，再恢复原配置。
+      if (backup && existsSync(current)) {
+        disable();
         await execute(root);
-        if (content === undefined) rmSync(path, { force: true });
       }
+      if (content !== undefined) save(path, content);
+      else if (!legacy && existsSync(current)) disable();
+      else rmSync(path, { force: true });
       for (const restore of rollback.reverse()) await restore();
     } catch (failure) {
       const message = `安装失败（${error.message}），未能完整恢复，请检查 ${backup ?? root}。${failure.message}`;
@@ -351,13 +365,19 @@ export async function configure(home, options, execute) {
   }
 }
 
-function livePilot(root, since = Date.now() - 90_000) {
+function isRunning(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    return process.kill(pid, 0);
+  } catch (error) {
+    return error.code === 'EPERM';
+  }
+}
+
+function livePilot(root) {
   try {
     const state = JSON.parse(readFileSync(join(root, 'logs/runtime.json'), 'utf8'));
-    if (state.status === 'active' && Date.parse(state.updatedAt) >= since && state.pid > 0) {
-      process.kill(state.pid, 0);
-      return state;
-    }
+    if (state.status === 'active' && isRunning(state.pid)) return state;
   } catch {
     // 首次启动时尚未写入心跳。
   }
@@ -366,7 +386,8 @@ function livePilot(root, since = Date.now() - 90_000) {
 // Unix 安装器可能在服务启动失败时仍返回 0。
 export async function waitForPilot(root, started, attempts = 20, expected = version) {
   for (let attempt = 0; attempt < attempts; attempt++) {
-    if (livePilot(root, started)?.packageVersion === expected) return;
+    const state = livePilot(root);
+    if (state?.packageVersion === expected && Date.parse(state.updatedAt) >= started) return;
     if (attempt + 1 < attempts) await delay(500);
   }
   throw new Error('未检测到采集服务的运行心跳，请重新安装');
@@ -404,7 +425,7 @@ export async function run(action, options, home = homedir()) {
   if (action === 'status') {
     const { config } = readConfig(join(root, 'config.json'));
     if (config?.bkmLlmPilot !== true || config.enabled === false) throw new Error('采集服务未启用');
-    return waitForPilot(root, Date.now() - 90_000, 1);
+    return waitForPilot(root, Date.now() - heartbeatTimeout, 1);
   }
   const overrides = /^(AGENT_DATA_COLLECTION_CONFIG$|HTTP_REPORT_URL$|LOONGSUITE_(PILOT|SLS)_)/i;
   const conflict = Object.keys(process.env).some((key) => overrides.test(key) && process.env[key]);

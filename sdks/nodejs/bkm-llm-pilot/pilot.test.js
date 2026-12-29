@@ -42,6 +42,9 @@ const options = {
   token: 'test-only',
 };
 
+const disabled = { bkmLlmPilot: true, enabled: false };
+const retained = '{"bkmLlmPilot":true,"enabled":true,"otlpTrace":{"headers":{"x-bk-token":"previous"}}}\n';
+
 function sandbox(t) {
   const home = mkdtempSync(join(tmpdir(), 'pilot test-'));
   t.after(() => rmSync(home, { force: true, recursive: true }));
@@ -133,7 +136,7 @@ test('首次部署后启动失败仍可重试和卸载，不保留 Token', async
     return waitForPilot(root, Date.now(), 1);
   };
   await assert.rejects(configure(home, options, start), /心跳/);
-  assert.deepEqual(JSON.parse(readFileSync(path)), { bkmLlmPilot: true, enabled: false });
+  assert.deepEqual(JSON.parse(readFileSync(path)), disabled);
   await assert.rejects(run('status', undefined, home), /未启用/);
   const uninstall = t.mock.fn();
   await configure(home, undefined, uninstall);
@@ -198,6 +201,11 @@ test('安装和卸载都指定蓝鲸目录，卸载保留数据', (t) => {
   }
 });
 
+function backupDir(cache) {
+  const name = readdirSync(cache).find((entry) => entry.startsWith('backup-'));
+  return join(cache, name);
+}
+
 test('迁移只合并显式启用且受支持的 Agent，重装可缩小范围', async (t) => {
   const { home, root, cache, path } = sandbox(t);
   const legacy = join(cache, 'config.json');
@@ -239,8 +247,9 @@ test('迁移只合并显式启用且受支持的 Agent，重装可缩小范围',
   assert.equal(config.otlpTrace.endpoint, options.endpoint);
   assert.deepEqual(config.otlpTrace.headers, { 'x-bk-token': options.token });
   assert.ok(!existsSync(legacy));
-  const backup = readdirSync(cache).find((entry) => entry.startsWith('backup-'));
-  assert.equal(readFileSync(join(cache, backup, 'config.json'), 'utf8'), original);
+  const backup = backupDir(cache);
+  assert.equal(readFileSync(join(backup, 'config.json'), 'utf8'), original);
+  assert.ok(!existsSync(join(backup, 'runtime')));
   await configure(home, options, (_, agents) => assert.deepEqual(agents, ['codex']));
   assert.equal(JSON.parse(readFileSync(path)).agents.dsh.enabled, false);
 });
@@ -292,8 +301,29 @@ test('新日志目录不可用时不卸载旧服务', async (t) => {
   assert.ok(!existsSync(path));
 });
 
+test('旧进程存活但心跳过期或缺失时，迁移不改写配置或卸载旧服务', async (t) => {
+  const { home, cache, path } = sandbox(t);
+  const legacy = join(cache, 'config.json');
+  const heartbeat = join(cache, 'logs/runtime.json');
+  mkdirSync(join(cache, 'logs'));
+  writeFileSync(legacy, '{}');
+  writeFileSync(join(cache, 'current'), 'legacy');
+  const execute = t.mock.fn();
+  const blocked = () => assert.rejects(configure(home, options, execute), /旧版.*运行状态/);
+  writeFileSync(heartbeat, JSON.stringify({ status: 'active', pid: process.pid, updatedAt: new Date(0) }));
+  await blocked();
+  writeFileSync(join(cache, 'loongsuite-pilot.pid'), `${process.pid}\n`);
+  await blocked();
+  rmSync(heartbeat);
+  await blocked();
+  assert.equal(execute.mock.callCount(), 0);
+  assert.equal(readFileSync(legacy, 'utf8'), '{}');
+  assert.ok(!existsSync(path));
+});
+
 test('新服务启动失败时先卸载新服务，再用原版本和配置恢复旧服务', async (t) => {
-  const { home, root, cache } = sandbox(t);
+  const { home, root, cache, path } = sandbox(t);
+  writeFileSync(path, retained);
   const bin = join(home, '.local/bin');
   const win = process.platform === 'win32';
   const launcher = join(bin, win ? 'loongsuite-pilot-service.ps1' : 'loongsuite-pilot');
@@ -335,6 +365,7 @@ test('新服务启动失败时先卸载新服务，再用原版本和配置恢�
       writeFileSync(launcher, 'new');
       throw new Error('failed');
     }
+    if (target === root) assert.deepEqual(JSON.parse(readFileSync(path)), disabled);
     rmSync(launcher);
     rmSync(pointer);
     if (target === cache) rmSync(heartbeat);
@@ -346,6 +377,7 @@ test('新服务启动失败时先卸载新服务，再用原版本和配置恢�
     [root, undefined],
   ]);
   assert.equal(readFileSync(legacy, 'utf8'), content);
+  assert.equal(readFileSync(path, 'utf8'), retained);
   assert.equal(readFileSync(launcher, 'utf8'), script);
   assert.equal(JSON.parse(readFileSync(heartbeat)).packageVersion, '1.24.0');
   assert.ok(!readdirSync(cache).some((name) => name.startsWith('backup-')));
@@ -373,24 +405,35 @@ test('版本部署中断时还原停用的旧安装，不启动服务', async (t
   assert.equal(readFileSync(join(versions, 'old'), 'utf8'), 'original');
 });
 
-test('新服务清理失败时保留旧备份和不含 Token 的停用标记', async (t) => {
-  const { home, root, cache, path } = sandbox(t);
-  const old = join(cache, 'current');
-  const config = '{"agents":{"codex":{"enabled":true}}}';
-  writeFileSync(join(cache, 'config.json'), config);
-  writeFileSync(old, 'legacy');
-  const execute = (target, agents) => {
-    if (target === cache) return rmSync(old);
-    if (!agents) throw new Error('cleanup failed');
-    writeFileSync(join(process.platform === 'win32' ? root : cache, 'current'), 'new');
-    throw new Error('start failed');
-  };
-  await assert.rejects(configure(home, options, execute), /start failed.*未能完整恢复.*cleanup failed/);
-  const backup = readdirSync(cache).find((entry) => entry.startsWith('backup-'));
-  assert.equal(readFileSync(join(cache, backup, 'config.json'), 'utf8'), config);
-  assert.equal(readFileSync(join(cache, backup, 'runtime/current'), 'utf8'), 'legacy');
-  assert.deepEqual(JSON.parse(readFileSync(path)), { bkmLlmPilot: true, enabled: false });
-});
+for (const prior of [undefined, retained]) {
+  test(`清理失败时保留备份和无 Token 的停用标记（${prior ? '有' : '无'}原蓝鲸配置）`, async (t) => {
+    const { home, root, cache, path } = sandbox(t);
+    if (prior) writeFileSync(path, prior);
+    const old = join(cache, 'current');
+    const config = '{"agents":{"codex":{"enabled":true}}}';
+    writeFileSync(join(cache, 'config.json'), config);
+    writeFileSync(old, 'legacy');
+    const execute = (target, agents) => {
+      if (target === cache) {
+        if (prior) assert.ok(existsSync(join(backupDir(cache), 'runtime/bkm-config.json')));
+        return rmSync(old);
+      }
+      if (!agents) {
+        assert.deepEqual(JSON.parse(readFileSync(path)), disabled);
+        throw new Error('cleanup failed');
+      }
+      writeFileSync(join(process.platform === 'win32' ? root : cache, 'current'), 'new');
+      throw new Error('start failed');
+    };
+    await assert.rejects(configure(home, options, execute), /start failed.*未能完整恢复.*cleanup failed/);
+    const backup = backupDir(cache);
+    assert.ok(!existsSync(join(cache, 'config.json')));
+    assert.equal(readFileSync(join(backup, 'config.json'), 'utf8'), config);
+    assert.equal(readFileSync(join(backup, 'runtime/current'), 'utf8'), 'legacy');
+    if (prior) assert.equal(readFileSync(join(backup, 'runtime/bkm-config.json'), 'utf8'), prior);
+    assert.deepEqual(JSON.parse(readFileSync(path)), disabled);
+  });
+}
 
 test('旧插件日志不进入新目录，启动失败可原样恢复后重试', async (t) => {
   const { home, cache, root, path } = sandbox(t);
