@@ -37,7 +37,7 @@ bkm-llm-pilot status
 | --- | --- | --- |
 | `--endpoint` | 调用链上报地址 | {{endpoint_guide.http}} |
 | `--token` | 应用 Token | 替换前文提及的应用 `TOKEN` |
-| `--service-name` | 服务名（可选） | 默认按 Agent 类型生成，如 `bkm-llm-pilot-codex`。 |
+| `--service-name` | 服务名（可选） | 可自定义服务名。未指定时按 Agent 类型生成，如 `bkm-llm-pilot-codex`。 |
 | `--agents` | Agent 代号（可选） | 默认为 `all`，自动发现本机已安装的 Agent。<br />多个代号用英文逗号分隔，如 `codex,antigravity`。 |
 
 ### 2.3 支持的 Agent
