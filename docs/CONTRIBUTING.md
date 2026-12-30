@@ -217,7 +217,7 @@ tools/formatter/
 
 运行 `make render` 后，`templates/inner/` 下的文件按相对路径生成到 `docs/inner/`。同名文件优先使用内部模板。
 
-- 复用接入文档的示例在 `tools/formatter/render_examples.py` 中登记。
+- 复用接入文档时，在内部仓库的 `tools/formatter/context/inner-examples.yaml` 中登记 `[示例目录, 文档路径]`，路径分别相对于 `examples/` 和 `docs/inner/`。
 - 独立示例在 `examples/<语言>-examples/inner/<示例>/README.md.j2` 中维护，渲染后在同目录生成 `README.md`，保留 Markdown 链接。
 
 ## 5. 内外部仓库协作模式

@@ -33,17 +33,16 @@ class RenderExamplesTest(unittest.TestCase):
         path.write_text(body, encoding="utf-8")
         return path
 
-    def test_inner_overrides_shared_only_in_inner_docs(self):
+    @patch("main.render_examples")
+    @patch("main.get_all_template_paths")
+    @patch("main.get_docs_config_from_env")
+    def test_inner_overrides_shared_only_in_inner_docs(self, get_configs, get_paths, examples):
         shared = self.write("templates/common/index.md", "[link](url)")
         private = self.write("templates/inner/common/index.md", "internal")
         image = self.write("templates/inner/common/logo.png", "image")
-        configs = [DocsConfig(env, {}, f"docs/{env}") for env in ("open", "inner")]
-        with (
-            patch("main.get_docs_config_from_env", return_value=configs),
-            patch("main.get_all_template_paths", return_value=map(str, [private, image, shared])),
-            patch("main.render_examples") as examples,
-        ):
-            render_docs()
+        get_configs.return_value = [DocsConfig(env, {}, f"docs/{env}") for env in ("open", "inner")]
+        get_paths.return_value = map(str, [private, image, shared])
+        render_docs()
         examples.assert_called_once_with(Path("docs/inner"), {})
         self.assertEqual(shared.read_text(), '<a href="url" target="_blank">link</a>')
         self.assertEqual(Path("docs/open/common/index.md").read_text(), shared.read_text())
@@ -52,14 +51,29 @@ class RenderExamplesTest(unittest.TestCase):
         self.assertFalse(Path("docs/open/common/logo.png").exists())
         self.assertFalse(Path("docs/inner/inner").exists())
 
-    def test_only_registered_examples_are_copied(self):
-        with patch("render_examples.shutil.copyfile") as copy:
-            copy_example_docs(Path("docs"), Path("examples"))
-        targets = {call.args[1] for call in copy.call_args_list}
-        self.assertIn(Path("examples/java-examples/spring-boot-starter/README.md"), targets)
-        self.assertIn(Path("examples/events/curl/README.md"), targets)
-        self.assertNotIn(Path("examples/metrics/sdks/curl/README.md"), targets)
-        self.assertNotIn(Path("examples/go-examples/trpc-agent-go/README.md"), targets)
+    def test_only_mapped_readmes_are_copied_verbatim(self):
+        source = self.write("docs/java/otlp/README.md", "{{ placeholder }}")
+        target = self.write("examples/java-examples/helloworld/README.md")
+        other = self.write("examples/java-examples/otlp/README.md", "independent")
+        mappings = [["java-examples/helloworld", "java/otlp/README.md"]]
+        copy_example_docs(Path("docs"), Path("examples"), mappings)
+        self.assertEqual(target.read_bytes(), source.read_bytes())
+        self.assertEqual(other.read_text(), "independent")
+
+    def test_invalid_mappings_fail_before_writing(self):
+        target = self.write("examples/demo/README.md", "original")
+        self.write("examples/local/README.md.j2")
+        self.write("docs/guide.md")
+        self.write("examples/other/README.md")
+        for name, source, error in [
+            ("demo", "guide.md", ValueError),
+            ("local", "guide.md", ValueError),
+            ("../external", "guide.md", ValueError),
+            ("other", "missing.md", FileNotFoundError),
+        ]:
+            with self.subTest(name=name), self.assertRaises(error):
+                copy_example_docs(Path("docs"), Path("examples"), [["demo", "guide.md"], [name, source]])
+            self.assertEqual(target.read_text(), "original")
 
     def test_readme_preserves_links_and_rejects_missing_values(self):
         template = self.write("examples/go-examples/inner/demo/README.md.j2", "[link](url) {{ guide.http }}\n")

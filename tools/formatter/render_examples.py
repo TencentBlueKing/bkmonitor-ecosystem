@@ -13,39 +13,23 @@ from pathlib import Path
 
 from jinja2 import Environment, StrictUndefined
 
-# 只同步明确复用接入文档的示例，避免覆盖同名的独立 README。
-DEMOS = {
-    "cpp": ("otlp",),
-    "go": ("otlp", "jaeger-client-demo", "jaeger-ot-demo", "trpc-otlp-oteam-open"),
-    "java": ("otlp", "otlp-spring-boot-starter", "skywalking-agent"),
-    "js": ("otlp", "profiling"),
-    "python": ("otlp", "otlp-automatic", "profiling", "patch-profiling", "jaeger-ot-demo"),
-    "rust": ("otlp",),
-}
-DEMO_DIRS = {
-    "otlp": "helloworld",
-    "otlp-automatic": "helloworld-automatic",
-    "otlp-spring-boot-starter": "spring-boot-starter",
-}
-SDK_LANGUAGES = ("cpp", "go", "java", "python")
-HTTP_LANGUAGES = (*SDK_LANGUAGES, "curl")
-QUICKSTARTS = (
-    ("events/http", "events", HTTP_LANGUAGES),
-    ("metrics/http", "metrics/http", HTTP_LANGUAGES),
-    ("metrics/sdks", "metrics/sdks", SDK_LANGUAGES),
-)
 
+def copy_example_docs(docs: Path, examples: Path, mappings: list[list[str]]) -> None:
+    docs, examples = docs.resolve(), examples.resolve()
+    sources: dict[Path, Path] = {}
+    for target, source in mappings:
+        readme = (examples / target / "README.md").resolve()
+        document = (docs / source).resolve()
+        if not readme.is_relative_to(examples) or not document.is_relative_to(docs):
+            raise ValueError(f"示例映射超出目录范围：{target} → {source}")
+        if readme in sources or readme.with_suffix(".md.j2").exists():
+            raise ValueError(f"示例 README 存在多个来源：{target}")
+        if not document.is_file() or not readme.parent.is_dir():
+            raise FileNotFoundError(f"示例目录或文档不存在：{target} → {source}")
+        sources[readme] = document
 
-def copy_example_docs(docs: Path, examples: Path) -> None:
-    for lang, demos in DEMOS.items():
-        for demo in demos:
-            target = examples / f"{lang}-examples" / DEMO_DIRS.get(demo, demo)
-            shutil.copyfile(docs / lang / demo / "README.md", target / "README.md")
-
-    quickstarts = docs / "cookbook/Quickstarts"
-    for section, target_dir, languages in QUICKSTARTS:
-        for lang in languages:
-            shutil.copyfile(quickstarts / section / f"{lang}.md", examples / target_dir / lang / "README.md")
+    for readme, document in sources.items():
+        shutil.copyfile(document, readme)
 
 
 def render_example_templates(examples: Path, context: dict) -> None:
@@ -56,6 +40,10 @@ def render_example_templates(examples: Path, context: dict) -> None:
 
 
 def render_examples(docs: Path, context: dict) -> None:
+    # 仅内部环境安装了文档同步工具依赖的 PyYAML。
+    import yaml
+
     examples = Path("examples")
-    copy_example_docs(docs, examples)
+    config = Path(__file__).with_name("context") / "inner-examples.yaml"
+    copy_example_docs(docs, examples, yaml.safe_load(config.read_text(encoding="utf-8")))
     render_example_templates(examples, context)
