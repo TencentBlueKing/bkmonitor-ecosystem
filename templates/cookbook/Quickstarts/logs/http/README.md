@@ -43,7 +43,7 @@ OTLP/HTTP 日志上报使用 HTTP POST 请求。默认日志上报路径为 `/v1
 
 | 配置 | 必填 | 说明 |
 | --- | --- | --- |
-| `API_URL` | 是 | ❗❗【非常重要】日志上报接口地址（`Access URL`），请根据页面接入指引填写；如果页面提供的是 OTLP HTTP Endpoint 根地址，请在末尾追加 `/v1/logs`。 |
+| `API_URL` | 是 | ❗❗【非常重要】日志上报地址须包含 `/v1/logs`。<br />{{endpoint_guide.logs}} |
 | `TOKEN` | 是 | ❗❗【非常重要】日志数据源 Token，上报时必须通过 `x-bk-token` Header 传递。 |
 
 请求 Header：

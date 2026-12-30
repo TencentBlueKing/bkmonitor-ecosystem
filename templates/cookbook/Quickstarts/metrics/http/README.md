@@ -47,6 +47,8 @@ MetricData
 | `dimensions` | Map<String, String> | 维度，`k-v` 格式。           |
 | `timestamp`  |　  Long             |数据时间，精确到毫秒。          |
 
+`API_URL` 为指标上报地址。<br />{{endpoint_guide.push}}
+
 请求参数示例：
 
 ```shell

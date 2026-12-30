@@ -30,7 +30,7 @@ cd {{ECOSYSTEM_REPOSITORY_NAME}}/examples/logs/sdks/cpp
 
 * `TOKEN`：日志数据源 Token，上报时必须通过 `x-bk-token` Header 传递。
 
-* `API_URL`：国内站点默认是「 {{access_config.otlp.http_endpoint}}/v1/logs 」，其他环境、跨云场景请根据页面接入指引填写。
+* `API_URL`：日志上报地址，完整路径见下表。
 
 **有任何问题可企微联系`蓝鲸助手`协助处理**。
 
@@ -40,7 +40,7 @@ cd {{ECOSYSTEM_REPOSITORY_NAME}}/examples/logs/sdks/cpp
 
 | 配置 | 必填 | 说明 |
 | --- | --- | --- |
-| `API_URL` | 是 | ❗❗【非常重要】日志上报接口地址（`Access URL`），请根据页面接入指引填写；如果页面提供的是 OTLP HTTP Endpoint 根地址，请在末尾追加 `/v1/logs`。 |
+| `API_URL` | 是 | ❗❗【非常重要】日志上报地址须包含 `/v1/logs`。<br />{{endpoint_guide.logs}} |
 | `TOKEN` | 是 | ❗❗【非常重要】日志数据源 Token，上报时必须通过 `x-bk-token` Header 传递。 |
 
 #### 2.2.1 关键配置

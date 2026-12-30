@@ -273,8 +273,8 @@ class DemoRunParameters(metaclass=base.FieldMeta):
 |----------------------|--------------------------------------|-------------------------------------------|
 | `TOKEN`              | `""`                                 | APM 应用 `Token`。                            |
 | `SERVICE_NAME`       | `"helloworld"`                       | 服务唯一标识，一个应用可以有多个服务，通过该属性区分。                |
-| `OTLP_ENDPOINT`      | `"http://127.0.0.1:4318"` | OT 数据上报地址，请根据页面指引提供的接入地址进行填写，支持以下协议：<br />`gRPC`：`http://127.0.0.1:4317`<br />`HTTP`：`http://127.0.0.1:4318`（demo 使用该协议演示上报）<br />推荐值为「国内站点」，其他环境、跨云场景请根据页面服务接入指引填写。        |
-| `PROFILING_ENDPOINT` | `"http://127.0.0.1:4318/pyroscope"`  | Profiling 数据上报地址，请根据页面指引提供的 HTTP 接入地址进行填写。<br />推荐值为「国内站点」，其他环境、跨云场景请根据页面服务接入指引填写。 |
+| `OTLP_ENDPOINT`      | `"http://127.0.0.1:4318"` | OT 数据上报地址，请根据页面指引提供的接入地址进行填写，支持以下协议：<br />`gRPC`：`http://127.0.0.1:4317`<br />`HTTP`：`http://127.0.0.1:4318`（demo 使用该协议演示上报）        |
+| `PROFILING_ENDPOINT` | `"http://127.0.0.1:4318/pyroscope"`  | Profiling 数据上报地址，请根据页面指引提供的 HTTP 接入地址进行填写。 |
 | `ENABLE_TRACES`      | `false`                              | 是否启用调用链上报。                                 |
 | `ENABLE_METRICS`     | `false`                              | 是否启用指标上报。                                  |
 | `ENABLE_LOGS`        | `false`                              | 是否启用日志上报。                                  |
@@ -290,7 +290,7 @@ class SWDemoRunParameters(metaclass=base.FieldMeta):
 | 参数                       | 推荐值                               | 说明                                        |
 |---------------------------|--------------------------------------|-------------------------------------------|
 | `SW_AGENT_NAME`           | `"helloworld-java-sw"`               | 【必须】服务唯一标识，用于表示提供相同功能/逻辑的逻辑组。                |
-| `SW_AGENT_COLLECTOR_BACKEND_SERVICES`      | `"127.0.0.1:4317"`  | 【必须】数据上报地址，请根据页面指引提供的接入地址进行填写。（demo 使用该协议演示上报）<br />推荐值为「国内站点」，其他环境、跨云场景请根据页面服务接入指引填写。        |
+| `SW_AGENT_COLLECTOR_BACKEND_SERVICES`      | `"127.0.0.1:4317"`  | 【必须】数据上报地址，请根据页面指引提供的接入地址进行填写。（demo 使用该协议演示上报）        |
 | `SW_AGENT_AUTHENTICATION` | `"x-bk-token"`                                 | 【必须】上报数据时需要的认证信息。</br>【非常重要】x-bk-token 是蓝鲸 APM 在接收端的凭证，请传入应用真实 Token，否则数据无法正常上报到 APM。。                            |
 """
 
@@ -305,7 +305,7 @@ class JaegerDemoRunParameters(metaclass=base.FieldMeta):
 |----------------------|--------------------------------------|-------------------------------------------|
 | `TOKEN`              | `""`                                 | APM 应用 `Token`。                            |
 | `SERVICE_NAME`       | `"jaeger-client-demo-go"`                       | 服务唯一标识，一个应用可以有多个服务，通过该属性区分。                |
-| `OTLP_ENDPOINT`      | `"http://127.0.0.1:4318"` | OT 数据上报地址，请根据页面指引提供的接入地址进行填写，支持以下协议：<br />`HTTP`：`http://127.0.0.1:4318`（demo 使用该协议演示上报）<br />推荐值为「国内站点」，其他环境、跨云场景请根据页面服务接入指引填写。        |
+| `OTLP_ENDPOINT`      | `"http://127.0.0.1:4318"` | OT 数据上报地址，请根据页面指引提供的接入地址进行填写，支持以下协议：<br />`HTTP`：`http://127.0.0.1:4318`（demo 使用该协议演示上报）        |
 | `ENABLE_TRACES`      | `false`                              | 是否启用调用链上报。                                 |"""
 
 
@@ -364,7 +364,7 @@ class ProfilingRunParameters(metaclass=base.FieldMeta):
 | 参数                   | 推荐值                                | 说明                                        |
 |----------------------|------------------------------------|-------------------------------------------|
 | `TOKEN`              | `""`                               | APM 应用 `Token`。                            |
-| `PROFILING_ENDPOINT` | `"http://127.0.0.1:4318/pyroscope"` | Profiling 数据上报地址，请根据页面指引提供的 HTTP 接入地址进行填写。<br />推荐值为「国内站点」，其他环境、跨云场景请根据页面服务接入指引填写。 |
+| `PROFILING_ENDPOINT` | `"http://127.0.0.1:4318/pyroscope"` | Profiling 数据上报地址，请根据页面指引提供的 HTTP 接入地址进行填写。 |
 | `SERVICE_NAME`       | `"helloworld"`                     | 服务唯一标识，一个应用可以有多个服务，通过该属性区分。                |
 | `ENABLE_PROFILING`   | `false`                            | 是否启用性能分析上报。                                |
 
@@ -398,7 +398,7 @@ class AutomaticRunParameters(metaclass=base.FieldMeta):
 | `OTEL_SERVICE_NAME`                                | `"${服务名称，请根据右侧说明填写}"`   | 【必须】服务唯一标识，一个应用可以有多个服务，通过该属性区分。优先级比资源属性的设置高，更多信息请参考<a href="https://opentelemetry.io/docs/languages/sdk-configuration/general/#otel_service_name" target="_blank">服务名配置</a>。                                                                                                                                                                                                                     |
 | `OTEL_EXPORTER_OTLP_HEADERS`                         | `"x-bk-token=todo"` | 【必须】Exporter 导出数据时附加额外的 Headers，多个 key-value 以逗号分隔，例如：`key1=value1,key2=value2`。</br>【非常重要】`x-bk-token` 是蓝鲸 APM 在接收端的凭证，请传入应用真实 Token，否则数据无法正常上报到 APM。 |
 | `OTEL_EXPORTER_OTLP_PROTOCOL`                      | `"http/protobuf"`          | 【必须】指定<a href="https://opentelemetry.io/docs/languages/sdk-configuration/otlp-exporter/#protocol-configuration" target="_blank">上报协议</a>，上报协议改变时，上报地址也需要手动修改。</br>【推荐】`protobuf/http`：使用 HTTP 协议上报。</br>【可选】`grpc`：使用 gRPC 上报，如果使用该方式，请确保 `OTEL_EXPORTER_OTLP_ENDPOINT` 也同步改为 gRPC 上报地址。                                                                                                          |
-| `OTEL_EXPORTER_OTLP_ENDPOINT`                      | `"http://127.0.0.1:4318"`                         | 【必须】数据<a href="https://opentelemetry.io/docs/languages/sdk-configuration/otlp-exporter/#otel_exporter_otlp_endpoint" target="_blank">上报地址</a>，请根据页面指引提供的接入地址进行填写。支持以下协议：<br />`gRPC`：`http://127.0.0.1:4317`<br />`HTTP`：`http://127.0.0.1:4318`（demo 使用该协议演示上报）<br />推荐值为「国内站点」，其他环境、跨云场景请根据页面服务接入指引填写。                                                                                                                                                                                                                   |
+| `OTEL_EXPORTER_OTLP_ENDPOINT`                      | `"http://127.0.0.1:4318"`                         | 【必须】数据<a href="https://opentelemetry.io/docs/languages/sdk-configuration/otlp-exporter/#otel_exporter_otlp_endpoint" target="_blank">上报地址</a>，请根据页面指引提供的接入地址进行填写。支持以下协议：<br />`gRPC`：`http://127.0.0.1:4317`<br />`HTTP`：`http://127.0.0.1:4318`（demo 使用该协议演示上报）                                                                                                                                                                                                                   |
 | `OTEL_TRACES_EXPORTER`                             | `"otlp"`                   | 【可选】指定用于 <a href="https://opentelemetry.io/docs/languages/sdk-configuration/general/#otel_traces_exporter" target="_blank">Traces Exporter</a>，值为 `"console,otlp"` 时，可以同时在控制台输出。                                                                                                                                                                                                                  |
 | `OTEL_METRICS_EXPORTER`                            | `"otlp"`                   | 【可选】指定用于 <a href="https://opentelemetry.io/docs/languages/sdk-configuration/general/#otel_metrics_exporter" target="_blank">Metrics Exporter</a>，值为 `"console,otlp"` 时，可以同时在控制台输出。                                                                                                                                                                                                                |
 | `OTEL_LOGS_EXPORTER`                               | `"otlp"`                   | 【可选】指定用于 <a href="https://opentelemetry.io/docs/languages/sdk-configuration/general/#otel_logs_exporter" target="_blank">Logs Exporter</a>，值为 `"console,otlp"` 时，可以同时在控制台输出。 |

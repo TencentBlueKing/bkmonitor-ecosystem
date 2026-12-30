@@ -71,7 +71,7 @@ npm install @blueking/bkm-llm-sdk openai
 | 参数 | 必填 | 推荐值 | 说明 |
 | --- | --- | --- | --- |
 | `serviceName` | 否 | `"helloworld"` | 服务唯一标识，默认 `bkmonitor-llm-agent`。 |
-| `endpoint` | 是 | `"http://127.0.0.1:4318"` | OT 数据上报地址，请根据页面接入指引填写。 |
+| `endpoint` | 是 | `"http://127.0.0.1:4318"` | 请按页面接入指引填写，例如 `http://127.0.0.1:4318`。 |
 | `apiKey` | 是 | `"xxx"` | 蓝鲸 APM 应用 Token。 |
 
 ```javascript

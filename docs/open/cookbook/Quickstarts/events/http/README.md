@@ -33,7 +33,7 @@ Arguments
 | `data_id`      | Integer         | ❗❗【非常重要】标识上报的数据类型，配置为应用数据 `ID`。                                                              |
 | `access_token` | String          | ❗❗【非常重要】认证令牌，用于接口鉴定，配置为应用 `TOKEN`。                                                           |
 | `data`         | List<EventData> | 上报事件列表，支持同时上报多跟事件。                                                                           |
-| `API_URL`      | String          | ❗❗【非常重要】数据上报接口地址（`Access URL`），国内站点请填写「 http://127.0.0.1:10205/v2/push/ 」，其他环境、跨云场景请根据页面接入指引填写 |
+| `API_URL`      | String          | ❗❗【非常重要】数据上报接口地址（`Access URL`）。<br />请按页面接入指引填写，例如 `http://127.0.0.1:10205/v2/push/`。 |
 
 EventData
 

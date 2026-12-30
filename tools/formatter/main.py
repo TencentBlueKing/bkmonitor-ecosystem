@@ -11,20 +11,23 @@
 import os
 import re
 import shutil
-
-from typing import Dict, Any, List, Generator
 from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Dict, Generator, List
 
-from context import base
+from context import base, get_context
 from jinja2 import Environment, FileSystemLoader
+from render_examples import render_examples
 
 
 class EnvType:
     OPEN = "open"
     INNER = "inner"
 
+
 try:
     from context import inner
+
     ENV_TYPE = EnvType.INNER if inner is not None else EnvType.OPEN
 except ImportError:
     inner = None
@@ -50,7 +53,10 @@ def convert_markdown_links_to_html(file_path: str):
 
 
 def get_dst_file_path(template_path: str, docs_config: DocsConfig) -> str:
-    return os.path.join(docs_config.root_path, os.path.relpath(template_path, TEMPLATE_ROOT_PATH))
+    relative = Path(template_path).relative_to(TEMPLATE_ROOT_PATH)
+    if relative.parts[0] == EnvType.INNER:
+        relative = relative.relative_to(EnvType.INNER)
+    return os.path.join(docs_config.root_path, relative)
 
 
 def render_template_to_file(template_path: str, docs_config: DocsConfig):
@@ -71,20 +77,18 @@ def render_template_to_file(template_path: str, docs_config: DocsConfig):
 
 
 def get_docs_config_from_env() -> List[DocsConfig]:
-    open_context: Dict[str, Any] = base.FieldManager.get_context(base.ScopeType.OPEN.value)
+    open_context: Dict[str, Any] = get_context(base.ScopeType.OPEN.value)
     configs: List[DocsConfig] = [
-        DocsConfig(
-            env_type=EnvType.OPEN,
-            context=open_context,
-            root_path=os.path.join(DOCS_PATH, EnvType.OPEN)
-        )
+        DocsConfig(env_type=EnvType.OPEN, context=open_context, root_path=os.path.join(DOCS_PATH, EnvType.OPEN))
     ]
     if ENV_TYPE == EnvType.INNER:
-        configs.append(DocsConfig(
-            env_type=EnvType.INNER,
-            context=base.FieldManager.get_context(base.ScopeType.INNER.value),
-            root_path=os.path.join(DOCS_PATH, EnvType.INNER)
-        ))
+        configs.append(
+            DocsConfig(
+                env_type=EnvType.INNER,
+                context=get_context(base.ScopeType.INNER.value),
+                root_path=os.path.join(DOCS_PATH, EnvType.INNER),
+            )
+        )
     return configs
 
 
@@ -96,8 +100,17 @@ def get_all_template_paths() -> Generator[str, None, None]:
     )
 
 
+def render_docs() -> None:
+    configs = get_docs_config_from_env()
+    # 同名文档先渲染共用模板，再由内部模板覆盖。
+    inner_root = Path(TEMPLATE_ROOT_PATH) / EnvType.INNER
+    paths = sorted(get_all_template_paths(), key=lambda path: Path(path).is_relative_to(inner_root))
+    for config in configs:
+        for path in paths:
+            render_template_to_file(path, config)
+        if config.env_type == EnvType.INNER:
+            render_examples(Path(config.root_path), config.context)
+
+
 if __name__ == "__main__":
-    _docs_configs = get_docs_config_from_env()
-    for _template_path in get_all_template_paths():
-        for _config_obj in _docs_configs:
-            render_template_to_file(_template_path, _config_obj)
+    render_docs()

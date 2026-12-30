@@ -42,7 +42,7 @@ cd {{ECOSYSTEM_REPOSITORY_NAME}}/examples/metrics/http/curl
 | ------------ | ------------------- | ---------------------------- |
 |`-t`       |String     |❗❗【非常重要】 自定义指标数据源 `Token`。   |
 |`-d`       |Integer    |❗❗【非常重要】 数据 ID（`Data ID`），自定义指标数据源唯一标识。|
-|`-a`       |String     |❗❗【非常重要】 数据上报接口地址（`Access URL`），国内站点请填写「 {{access_config.custom.http}} 」，其他环境、跨云场景请根据页面接入指引填写。 |
+|`-a`       |String     | ❗❗【非常重要】数据上报接口地址（`Access URL`）。<br />{{endpoint_guide.push}} |
 |`-i`       |Integer    |上报间隔时间（秒）。|
 
 ### 2.3 运行样例
