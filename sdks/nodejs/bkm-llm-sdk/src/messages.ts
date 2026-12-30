@@ -116,63 +116,79 @@ export function annotate(options: Annotation, span = trace.getActiveSpan()) {
   }
 }
 
-function request(span: Span, operation: string, args: unknown[], policy: TraceExporterConfig): Attributes {
-  const first = args[0] as Record<string, unknown> | undefined;
+type Request = Record<string, unknown>;
+
+function toolRequest(span: Span, args: unknown[], policy: TraceExporterConfig) {
+  const first = args[0] as Request | undefined;
   let raw: unknown = args.length > 1 ? args : first;
-  if (operation === 'execute_tool') {
-    const id = first?.toolCallId ?? first?.tool_call_id ?? first?.call_id;
-    if (typeof id === 'string') span.setAttribute('gen_ai.tool.call.id', id);
-    if (policy.captureContent === false) return {};
-    if (id != null && first) {
-      const params = { ...first };
-      for (const key of ['toolCallId', 'tool_call_id', 'call_id']) delete params[key];
-      raw = args.length > 1 ? [params, ...args.slice(1)] : params;
-    }
-    return encoded('gen_ai.tool.call.arguments', raw, policy);
-  }
-  const model = operation === 'chat' || operation === 'embeddings';
-  if (model && first) {
-    const number = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
-    span.setAttributes(
-      sanitizeAttributes(
-        getLlmRequestAttributes({
-          temperature: number(first.temperature),
-          topP: number(first.top_p),
-          topK: number(first.top_k),
-          maxTokens: number(first.max_completion_tokens) ?? number(first.max_tokens),
-          frequencyPenalty: number(first.frequency_penalty),
-          presencePenalty: number(first.presence_penalty),
-          seed: number(first.seed),
-          choiceCount: number(first.n),
-        }),
-      ),
-    );
-    if (first.stream === true) span.setAttribute('gen_ai.request.stream', true);
-    const reasoningLevel =
-      typeof first.reasoning_effort === 'string'
-        ? first.reasoning_effort
-        : typeof (first.reasoning as { effort?: unknown } | undefined)?.effort === 'string'
-          ? (first.reasoning as { effort: string }).effort
-          : undefined;
-    if (reasoningLevel) span.setAttribute('gen_ai.request.reasoning.level', reasoningLevel);
-  }
+  const id = first?.toolCallId ?? first?.tool_call_id ?? first?.call_id;
+  if (typeof id === 'string') span.setAttribute('gen_ai.tool.call.id', id);
   if (policy.captureContent === false) return {};
-  if (model || operation === 'invoke_agent' || operation === 'invoke_workflow') {
-    const selected =
-      first?.messages ??
-      first?.input ??
-      first?.prompt ??
-      first?.query ??
-      first?.question ??
-      first?.message ??
-      first?.text ??
-      first?.content;
-    if (selected != null) raw = selected;
-    else if (model) raw = typeof first === 'string' || Array.isArray(first) ? first : undefined;
+  if (id != null && first) {
+    const params = { ...first };
+    for (const key of ['toolCallId', 'tool_call_id', 'call_id']) delete params[key];
+    raw = args.length > 1 ? [params, ...args.slice(1)] : params;
   }
-  const list = raw == null ? [] : messages(raw, 'user');
+  return encoded('gen_ai.tool.call.arguments', raw, policy);
+}
+
+function recordModelOptions(span: Span, first: Request) {
+  const number = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
+  span.setAttributes(
+    sanitizeAttributes(
+      getLlmRequestAttributes({
+        temperature: number(first.temperature),
+        topP: number(first.top_p),
+        topK: number(first.top_k),
+        maxTokens: number(first.max_completion_tokens) ?? number(first.max_tokens),
+        frequencyPenalty: number(first.frequency_penalty),
+        presencePenalty: number(first.presence_penalty),
+        seed: number(first.seed),
+        choiceCount: number(first.n),
+      }),
+    ),
+  );
+  if (first.stream === true) span.setAttribute('gen_ai.request.stream', true);
+  const reasoningLevel =
+    typeof first.reasoning_effort === 'string'
+      ? first.reasoning_effort
+      : typeof (first.reasoning as { effort?: unknown } | undefined)?.effort === 'string'
+        ? (first.reasoning as { effort: string }).effort
+        : undefined;
+  if (reasoningLevel) span.setAttribute('gen_ai.request.reasoning.level', reasoningLevel);
+}
+
+function messageInput(first: Request | undefined, model: boolean, fallback: unknown) {
+  const selected =
+    first?.messages ??
+    first?.input ??
+    first?.prompt ??
+    first?.query ??
+    first?.question ??
+    first?.message ??
+    first?.text ??
+    first?.content;
+  if (selected != null) return selected;
+  if (!model) return fallback;
+  return typeof first === 'string' || Array.isArray(first) ? first : undefined;
+}
+
+function request(span: Span, operation: string, args: unknown[], policy: TraceExporterConfig): Attributes {
+  if (operation === 'execute_tool') return toolRequest(span, args, policy);
+  const first = args[0] as Request | undefined;
+  const model = operation === 'chat' || operation === 'embeddings';
+  if (model && first) recordModelOptions(span, first);
+  if (policy.captureContent === false) return {};
+  let raw: unknown = args.length > 1 ? args : first;
+  if (model || operation === 'invoke_agent' || operation === 'invoke_workflow')
+    raw = messageInput(first, model, raw);
   const instructions = first?.system ?? first?.system_prompt;
-  if (instructions != null && operation !== 'task') {
+  return encodeMessages(raw, operation === 'task' ? undefined : instructions, policy);
+}
+
+function encodeMessages(raw: unknown, instructions: unknown, policy: TraceExporterConfig) {
+  const list = raw == null ? [] : messages(raw, 'user');
+  if (instructions != null) {
     const items = Array.isArray(instructions) ? instructions : [instructions];
     const systemParts = items.flatMap((item) =>
       parts({ content: item?.role === 'system' ? item.content : item }),
@@ -218,6 +234,16 @@ function metadata(span: Span, { id, model, usage }: Response, inv: LLMInvocation
   if (valid(reasoning)) span.setAttribute('gen_ai.usage.reasoning.output_tokens', reasoning);
 }
 
+function hasOutput(msg: Message) {
+  return Boolean(
+    (Array.isArray(msg.content) ? msg.content.length : msg.content) ||
+    msg.reasoning_content ||
+    msg.reasoning ||
+    msg.audio?.data ||
+    msg.tool_calls?.length,
+  );
+}
+
 type Choice = { message: Message; finish_reason?: string; calls: Map<number, ToolCall> };
 /** @internal */
 export class ResponseCollector {
@@ -251,49 +277,15 @@ export class ResponseCollector {
   }
   accept(value: unknown, stream: boolean) {
     if (value == null) return;
-    if (this.operation === 'embeddings') {
-      const inv = this.invocation!;
-      metadata(this.span, value as Response, inv);
-      if (inv.responseId) this.span.setAttribute('gen_ai.response.id', inv.responseId);
-      if (inv.responseModelName) this.span.setAttribute('gen_ai.response.model', inv.responseModelName);
-      return;
-    }
-    if (this.operation !== 'chat') {
-      if (stream && this.policy.captureContent !== false && typeof value === 'string') {
-        const remaining = (this.policy.maxContentLength ?? Infinity) - this.captured;
-        if (remaining > 0) {
-          this.chunks.push(value.slice(0, remaining));
-          this.captured += value.length;
-        }
-      }
-      if (!stream && !overriddenOutputs.has(this.span) && this.policy.captureContent !== false) {
-        const tool = this.operation === 'execute_tool';
-        record(
-          this.span,
-          tool ? 'gen_ai.tool.call.result' : output,
-          tool ? value : messages(value, 'assistant'),
-          this.policy,
-        );
-      }
-      return;
-    }
+    if (this.operation === 'embeddings') return this.acceptEmbedding(value as Response);
+    if (this.operation !== 'chat') return this.acceptOutput(value, stream);
     const response = value as Response;
     if (stream) this.span.setAttribute('gen_ai.request.stream', true);
     metadata(this.span, response, this.invocation!);
     const choices = response.choices ?? (typeof value === 'string' ? [{ text: value }] : []);
     for (const [i, choice] of choices.entries()) {
       const msg: Message = choice.delta ?? choice.message ?? { content: choice.text };
-      if (
-        stream &&
-        this.first &&
-        ((Array.isArray(msg.content) ? msg.content.length : msg.content) ||
-          msg.reasoning_content ||
-          msg.reasoning ||
-          msg.audio?.data ||
-          msg.tool_calls?.length)
-      ) {
-        this.firstOutput();
-      }
+      if (stream && this.first && hasOutput(msg)) this.firstOutput();
       const index = choice.index ?? i;
       const state: Choice = this.choices.get(index) ?? { message: { role: 'assistant' }, calls: new Map() };
       this.choices.set(index, state);
@@ -303,33 +295,64 @@ export class ResponseCollector {
         state.message = msg;
         continue;
       }
-      if (typeof msg.content === 'string')
-        state.message.content = this.append(state.message.content as string, msg.content);
-      const reasoningDelta = msg.reasoning_content ?? msg.reasoning;
-      if (typeof reasoningDelta === 'string' && reasoningDelta)
-        state.message.reasoning_content = this.append(state.message.reasoning_content, reasoningDelta);
-      for (const [j, call] of (msg.tool_calls ?? []).entries()) {
-        let slot = call.index ?? j;
-        if (call.index == null) {
-          const existing = state.calls.get(slot);
-          if (
-            existing &&
-            (call.id != null || call.function?.name != null) &&
-            (existing.id != null || existing.function?.name != null)
-          ) {
-            slot = state.calls.size;
-            while (state.calls.has(slot)) slot++;
-          }
-        }
-        const prev = state.calls.get(slot);
-        state.calls.set(slot, {
-          id: call.id ?? prev?.id,
-          function: {
-            name: call.function?.name ?? prev?.function?.name,
-            arguments: this.append(prev?.function?.arguments, call.function?.arguments),
-          },
-        });
+      this.appendDelta(state, msg);
+    }
+  }
+  private acceptEmbedding(response: Response) {
+    const inv = this.invocation!;
+    metadata(this.span, response, inv);
+    if (inv.responseId) this.span.setAttribute('gen_ai.response.id', inv.responseId);
+    if (inv.responseModelName) this.span.setAttribute('gen_ai.response.model', inv.responseModelName);
+  }
+  private acceptOutput(value: unknown, stream: boolean) {
+    if (this.policy.captureContent === false) return;
+    if (stream && typeof value === 'string') {
+      const remaining = (this.policy.maxContentLength ?? Infinity) - this.captured;
+      if (remaining > 0) {
+        this.chunks.push(value.slice(0, remaining));
+        this.captured += value.length;
       }
+    }
+    if (!stream && !overriddenOutputs.has(this.span)) {
+      const tool = this.operation === 'execute_tool';
+      record(
+        this.span,
+        tool ? 'gen_ai.tool.call.result' : output,
+        tool ? value : messages(value, 'assistant'),
+        this.policy,
+      );
+    }
+  }
+  private appendDelta(state: Choice, msg: Message) {
+    if (typeof msg.content === 'string')
+      state.message.content = this.append(state.message.content as string, msg.content);
+    const reasoningDelta = msg.reasoning_content ?? msg.reasoning;
+    if (typeof reasoningDelta === 'string' && reasoningDelta)
+      state.message.reasoning_content = this.append(state.message.reasoning_content, reasoningDelta);
+    if (msg.tool_calls) this.appendToolCalls(state.calls, msg.tool_calls);
+  }
+  private appendToolCalls(calls: Map<number, ToolCall>, deltas: ToolCall[]) {
+    for (const [j, call] of deltas.entries()) {
+      let slot = call.index ?? j;
+      if (call.index == null) {
+        const existing = calls.get(slot);
+        if (
+          existing &&
+          (call.id != null || call.function?.name != null) &&
+          (existing.id != null || existing.function?.name != null)
+        ) {
+          slot = calls.size;
+          while (calls.has(slot)) slot++;
+        }
+      }
+      const prev = calls.get(slot);
+      calls.set(slot, {
+        id: call.id ?? prev?.id,
+        function: {
+          name: call.function?.name ?? prev?.function?.name,
+          arguments: this.append(prev?.function?.arguments, call.function?.arguments),
+        },
+      });
     }
   }
   finish(errorType?: string) {

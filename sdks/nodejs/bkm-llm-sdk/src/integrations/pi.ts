@@ -70,7 +70,8 @@ export function instrumentPi(pi: Agent | Extension, name = 'pi'): () => void {
   if (existing) return existing;
   let run: AgentRun | undefined;
   // Extensions expose only incremental events. Agent Core supplies the transformed request directly.
-  const stream = 'subscribe' in pi ? pi.streamFunction : undefined;
+  const agent = 'subscribe' in pi ? pi : undefined;
+  const stream = agent?.streamFunction;
   const history: unknown[] | undefined = stream ? undefined : [];
   let result: unknown;
   let failure: string | undefined;
@@ -82,66 +83,69 @@ export function instrumentPi(pi: Agent | Extension, name = 'pi'): () => void {
     result = undefined;
     failure = undefined;
   }
+  function onMessage(run: AgentRun, event: Event) {
+    const msg = event.message;
+    if (event.type === 'message_start') {
+      if (msg?.role !== 'assistant') return;
+      if (!run.model) run.modelStart(msg.model, msg.provider);
+      if (runtime.options.captureContent !== false && history) run.model?.input({ messages: history });
+      return;
+    }
+    const delta = event.assistantMessageEvent;
+    if (delta?.delta && ['text_delta', 'thinking_delta', 'toolcall_delta'].includes(delta.type))
+      run.model?.firstOutput();
+  }
+  function endMessage(run: AgentRun, msg: PiMessage) {
+    const entry = runtime.options.captureContent !== false ? inputMessage(msg) : undefined;
+    if (entry) {
+      history?.push(entry);
+      if (msg.role === 'user') run.root?.input([entry]);
+    }
+    if (msg.role !== 'assistant') return;
+    const parts = entry?.parts ?? [];
+    const u = msg.usage;
+    // Pi reports uncached input separately. Reasoning is already part of output.
+    const usage = u && {
+      input_tokens: u.input + (u.cacheRead ?? 0) + (u.cacheWrite ?? 0),
+      output_tokens: u.output,
+      cache_read_input_tokens: u.cacheRead,
+      cache_creation_input_tokens: u.cacheWrite,
+      completion_tokens_details: { reasoning_tokens: u.reasoning },
+    };
+    failure = msg.stopReason === 'error' || msg.stopReason === 'aborted' ? msg.stopReason : undefined;
+    result = [{ role: 'assistant', parts }];
+    run.modelEnd(
+      {
+        id: msg.responseId,
+        model: msg.responseModel ?? msg.model,
+        usage,
+        parts,
+        finishReason: msg.stopReason === 'toolUse' ? 'tool_call' : msg.stopReason,
+      },
+      failure,
+    );
+  }
   function handle(event: Event, ctx?: ExtensionContext) {
     if (!active || !runtime.tracer) return;
-    const msg = event.message;
     if (event.type === 'agent_start') {
       finish('interrupted');
-      const sessionId = ctx?.sessionManager?.getSessionId() ?? ('subscribe' in pi ? pi.sessionId : undefined);
+      const sessionId = ctx?.sessionManager?.getSessionId() ?? agent?.sessionId;
       run = traceContext({ sessionId, asBaggage: false }, () => new AgentRun(name));
       return;
     }
     if (!run) return;
-    const capture = runtime.options.captureContent !== false;
     switch (event.type) {
       case 'turn_start':
-        const model = ctx?.model ?? ('subscribe' in pi ? pi.state?.model : undefined);
+        const model = ctx?.model ?? agent?.state?.model;
         run.modelStart(model?.id, model?.provider);
         break;
       case 'message_start':
-        if (msg?.role === 'assistant') {
-          if (!run.model) run.modelStart(msg.model, msg.provider);
-          if (capture && history) run.model?.input({ messages: history });
-        }
+      case 'message_update':
+        onMessage(run, event);
         break;
-      case 'message_update': {
-        const delta = event.assistantMessageEvent;
-        if (delta?.delta && ['text_delta', 'thinking_delta', 'toolcall_delta'].includes(delta.type))
-          run.model?.firstOutput();
+      case 'message_end':
+        if (event.message) endMessage(run, event.message);
         break;
-      }
-      case 'message_end': {
-        if (!msg) break;
-        const entry = capture ? inputMessage(msg) : undefined;
-        if (entry) {
-          history?.push(entry);
-          if (msg.role === 'user') run.root?.input([entry]);
-        }
-        if (msg.role !== 'assistant') break;
-        const parts = entry?.parts ?? [];
-        const u = msg.usage;
-        // Pi reports uncached input separately. Reasoning is already part of output.
-        const usage = u && {
-          input_tokens: u.input + (u.cacheRead ?? 0) + (u.cacheWrite ?? 0),
-          output_tokens: u.output,
-          cache_read_input_tokens: u.cacheRead,
-          cache_creation_input_tokens: u.cacheWrite,
-          completion_tokens_details: { reasoning_tokens: u.reasoning },
-        };
-        failure = msg.stopReason === 'error' || msg.stopReason === 'aborted' ? msg.stopReason : undefined;
-        result = [{ role: 'assistant', parts }];
-        run.modelEnd(
-          {
-            id: msg.responseId,
-            model: msg.responseModel ?? msg.model,
-            usage,
-            parts,
-            finishReason: msg.stopReason === 'toolUse' ? 'tool_call' : msg.stopReason,
-          },
-          failure,
-        );
-        break;
-      }
       case 'tool_execution_start':
         if (event.toolCallId && event.toolName)
           run.toolStart(event.toolCallId, event.toolName, event.args, event.parentToolCallId);

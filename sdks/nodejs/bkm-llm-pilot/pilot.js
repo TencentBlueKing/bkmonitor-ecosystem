@@ -325,6 +325,17 @@ async function backupLegacy({ cache, root, execute, rollback, previous, content 
   return backup;
 }
 
+function preparePluginLogs(root, agents) {
+  // 切换服务前先确认日志目录可写，避免因路径冲突中断原有采集。
+  const plugins = pluginIds.filter((id) => agents === 'all' || agents.includes(id));
+  const logs = join(root, 'logs');
+  for (const dir of [logs, ...plugins.map((id) => join(logs, id))]) {
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    accessSync(dir, constants.W_OK);
+  }
+  return plugins;
+}
+
 export async function configure(home, options, execute) {
   const root = join(home, dataDir);
   const path = join(root, 'config.json');
@@ -341,32 +352,29 @@ export async function configure(home, options, execute) {
 
   const agents = selection(options.agents, options.supported, legacy);
   const previous = legacyService(cache, legacy);
-  // 切换服务前先确认日志目录可写，避免因路径冲突中断原有采集。
-  const plugins = pluginIds.filter((id) => agents === 'all' || agents.includes(id));
-  const logs = join(root, 'logs');
-  for (const dir of [logs, ...plugins.map((id) => join(logs, id))]) {
-    mkdirSync(dir, { recursive: true, mode: 0o700 });
-    accessSync(dir, constants.W_OK);
-  }
+  const plugins = preparePluginLogs(root, agents);
   const saveConfig = (value) => save(path, `${JSON.stringify(value, null, 2)}\n`);
   const disable = () => saveConfig({ bkmLlmPilot: true, enabled: false });
   saveConfig(settings(config, { ...options, agents }, root));
   const rollback = [];
   let backup;
+  async function restoreInstallation() {
+    // 新旧服务共用启动器。先停用并清理新服务，再恢复原配置。
+    if (backup && existsSync(current)) {
+      disable();
+      await execute(root);
+    }
+    if (content !== undefined) save(path, content);
+    else if (!legacy && existsSync(current)) disable();
+    else rmSync(path, { force: true });
+    for (const restore of rollback.reverse()) await restore();
+  }
   try {
     if (legacy) backup = await backupLegacy({ cache, root, execute, rollback, previous, content });
     await withPluginLogs(root, cache, plugins, () => execute(root, agents));
   } catch (error) {
     try {
-      // 新旧服务共用启动器。先停用并清理新服务，再恢复原配置。
-      if (backup && existsSync(current)) {
-        disable();
-        await execute(root);
-      }
-      if (content !== undefined) save(path, content);
-      else if (!legacy && existsSync(current)) disable();
-      else rmSync(path, { force: true });
-      for (const restore of rollback.reverse()) await restore();
+      await restoreInstallation();
     } catch (failure) {
       const message = `安装失败（${error.message}），未能完整恢复，请检查 ${backup ?? root}。${failure.message}`;
       throw new Error(message, { cause: error });
