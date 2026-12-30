@@ -5,6 +5,7 @@ on:
     branches: [master]
     paths: &sdk-paths
       - "sdks/nodejs/bkm-llm-sdk/**"
+      - "sdks/nodejs/prepare-release*.mjs"
       - "templates/js/bkm-llm-sdk/**"
       - ".github/workflows/bkm-llm-sdk-nodejs-*.yml"
       - ".github/release-drafter-bkm-llm-sdk-nodejs.yml"
@@ -38,6 +39,10 @@ jobs:
           node-version: 24
           cache: npm
           cache-dependency-path: sdks/nodejs/bkm-llm-sdk/package-lock.json
+      - run: node --test ../prepare-release.test.mjs
+      - name: Set package version from the release tag
+        if: github.event_name == 'release'
+        run: node ../prepare-release.mjs
       - run: npm ci --ignore-scripts
       - run: npm run format:check
       - run: npm run typecheck
@@ -59,7 +64,7 @@ jobs:
           assert.equal(require('@blueking/bkm-llm-sdk').init, init);
           NODE
       - uses: actions/upload-artifact@v7
-        if: github.ref_type == 'tag'
+        if: github.event_name == 'release'
         with:
           name: nodejs-llm-sdk
           path: ${{ runner.temp }}/blueking-bkm-llm-sdk-*.tgz
@@ -82,5 +87,8 @@ jobs:
           node-version: ${{ matrix.node }}
           cache: npm
           cache-dependency-path: sdks/nodejs/bkm-llm-sdk/package-lock.json
+      - name: Set package version from the release tag
+        if: github.event_name == 'release'
+        run: node ../prepare-release.mjs
       - run: npm ci --ignore-scripts
       - run: npm test
