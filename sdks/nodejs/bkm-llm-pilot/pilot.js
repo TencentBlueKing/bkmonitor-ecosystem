@@ -46,6 +46,7 @@ const dataDir = '.bkm-llm-pilot';
 const pilotDir = '.loongsuite-pilot';
 const heartbeatTimeout = 90_000;
 const windows = process.platform === 'win32';
+const installer = windows ? 'installer.ps1' : 'installer.sh';
 
 // 从校验过的发行包读取定义，覆盖尚未在本机安装的客户端。
 export function agentIds(archive) {
@@ -134,6 +135,23 @@ export async function download(dir, name) {
   } finally {
     rmSync(temp, { force: true });
   }
+}
+
+// 只执行校验过的字节，避免校验后再次从缓存路径读取脚本。
+function cachedInstaller(root, dir) {
+  const path = join(root, installer);
+  let content;
+  try {
+    const file = lstatSync(path);
+    if (!file.isFile() || file.size > 1024 * 1024) return;
+    content = readFileSync(path);
+  } catch {
+    return;
+  }
+  if (createHash('sha256').update(content).digest('hex') !== hashes[installer]) return;
+  const script = join(dir, installer);
+  writeFileSync(script, content, { mode: 0o600 });
+  return script;
 }
 
 const powershell = ['pwsh.exe', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File'];
@@ -443,21 +461,30 @@ export async function run(action, options, home = homedir()) {
   }
   const dir = mkdtempSync(join(tmpdir(), 'bkm-llm-pilot-'));
   try {
-    let archive;
-    let install;
-    if (action !== 'uninstall') {
-      archive = await download(dir, windows ? 'loongsuite-pilot.zip' : 'loongsuite-pilot.tar.gz');
-      const supported = agentIds(archive);
-      if (action === 'agents') return supported;
-      install = { ...options, supported };
+    if (action === 'uninstall') {
+      await configure(home, undefined, async (target) => {
+        const script = cachedInstaller(target, dir) ?? await download(dir, installer);
+        runInstaller(target, script);
+      });
+      return;
     }
-    const script = await download(dir, windows ? 'installer.ps1' : 'installer.sh');
-    await configure(home, install, async (target, agents) => {
+
+    const archive = await download(dir, windows ? 'loongsuite-pilot.zip' : 'loongsuite-pilot.tar.gz');
+    const supported = agentIds(archive);
+    if (action === 'agents') return supported;
+
+    const script = await download(dir, installer);
+    await configure(home, { ...options, supported }, async (target, agents) => {
       if (!agents) return runInstaller(target, script);
       const started = Date.now();
       runInstaller(target, script, archive, agents);
       await waitForPilot(target, started);
     });
+    try {
+      save(join(root, installer), readFileSync(script));
+    } catch {
+      console.warn('未能缓存卸载脚本，卸载时需要访问 GitHub Releases。');
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

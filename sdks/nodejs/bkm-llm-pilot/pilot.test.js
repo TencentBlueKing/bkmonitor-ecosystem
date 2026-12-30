@@ -544,6 +544,21 @@ test('Unix 服务在全新环境重启时仍使用蓝鲸目录', { skip: process
   assert.equal(existsSync(join(cache, 'config.json')), false);
 });
 
+test('旧安装或缓存校验失败时重新下载卸载脚本', async (t) => {
+  const { home, root, path } = sandbox(t);
+  const installer = process.platform === 'win32' ? 'installer.ps1' : 'installer.sh';
+  const fetch = t.mock.method(globalThis, 'fetch', async () => new Response('invalid'));
+  await assert.rejects(run('uninstall', undefined, home), /仅管理/);
+  assert.equal(fetch.mock.callCount(), 0);
+
+  writeFileSync(path, JSON.stringify({ bkmLlmPilot: true }));
+  await assert.rejects(run('uninstall', undefined, home), /SHA-256/);
+  writeFileSync(join(root, installer), 'exit 0');
+  await assert.rejects(run('uninstall', undefined, home), /SHA-256/);
+  assert.equal(fetch.mock.callCount(), 2);
+  for (const call of fetch.mock.calls) assert.ok(call.arguments[0].endsWith(`/${installer}`));
+});
+
 test('校验失败时不保留安装器或临时文件', async (t) => {
   const { root } = sandbox(t);
   t.mock.method(globalThis, 'fetch', async () => new Response('invalid'));
