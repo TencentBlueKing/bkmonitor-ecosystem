@@ -11,8 +11,6 @@
 - Bash 和 curl（仅 macOS 和 Linux）
 - [PowerShell](https://learn.microsoft.com/zh-cn/powershell/scripting/install/install-powershell-on-windows) 7.3 或更高版本（仅 Windows）
 
-执行 `install`、`agents` 和 `uninstall` 时需要访问 GitHub Releases。
-
 ```shell
 npm install -g @blueking/bkm-llm-pilot
 
