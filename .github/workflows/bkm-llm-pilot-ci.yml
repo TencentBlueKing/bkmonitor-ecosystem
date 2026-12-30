@@ -4,6 +4,7 @@ on:
   pull_request:
     paths: &pilot-paths
       - "sdks/nodejs/bkm-llm-pilot/**"
+      - "sdks/nodejs/prepare-release*.mjs"
       - "templates/js/bkm-llm-pilot/**"
       - ".github/workflows/bkm-llm-pilot-*.yml"
       - ".github/release-drafter-bkm-llm-pilot.yml"
@@ -34,6 +35,10 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: 22
+      - run: node --test ../prepare-release.test.mjs
+      - name: Set package version from the release tag
+        if: github.event_name == 'release'
+        run: node ../prepare-release.mjs
       - run: npm test
       - name: Verify packaged CLI
         id: package

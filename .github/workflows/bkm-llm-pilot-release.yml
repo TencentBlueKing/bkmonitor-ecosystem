@@ -8,41 +8,14 @@ permissions:
   contents: read
 
 jobs:
-  version:
+  ci:
     if: >-
       github.repository == 'TencentBlueKing/bkmonitor-ecosystem' &&
       startsWith(github.event.release.tag_name, 'sdks/nodejs/bkm-llm-pilot/v')
-    runs-on: ubuntu-latest
-    outputs:
-      dist-tag: ${{ steps.check.outputs.dist-tag }}
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-      - name: Verify package name, version and release tag
-        id: check
-        working-directory: sdks/nodejs/bkm-llm-pilot
-        env:
-          PRERELEASE: ${{ github.event.release.prerelease }}
-        run: |
-          node <<'NODE'
-          const assert = require('node:assert/strict');
-          const { name, version } = require('./package.json');
-          assert.equal(name, '@blueking/bkm-llm-pilot');
-          assert.equal(process.env.GITHUB_REF_NAME, 'sdks/nodejs/bkm-llm-pilot/v' + version);
-          assert.match(version, /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-(alpha|beta|rc)\.(0|[1-9]\d*))?$/);
-          const prerelease = version.includes('-');
-          assert.equal(process.env.PRERELEASE, String(prerelease));
-          const distTag = prerelease ? 'next' : 'latest';
-          require('node:fs').appendFileSync(process.env.GITHUB_OUTPUT, 'dist-tag=' + distTag + '\n');
-          NODE
-
-  ci:
-    needs: version
     uses: ./.github/workflows/bkm-llm-pilot-ci.yml
 
   publish:
-    needs: [version, ci]
+    needs: ci
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -57,5 +30,5 @@ jobs:
           package-manager-cache: false
       - name: Publish the tested tarball with npm trusted publishing
         env:
-          DIST_TAG: ${{ needs.version.outputs.dist-tag }}
+          DIST_TAG: ${{ github.event.release.prerelease && 'next' || 'latest' }}
         run: npm publish ./blueking-bkm-llm-pilot-*.tgz --access public --provenance --ignore-scripts --tag "$DIST_TAG"
