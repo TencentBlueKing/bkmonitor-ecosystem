@@ -563,9 +563,9 @@ class BkmLlmSdkInitParameters(metaclass=base.FieldMeta):
     class Meta:
         name = "BKM_LLM_SDK_INIT_PARAMETERS"
         scope = base.ScopeType.OPEN.value
-        value = """| 参数 | 必填 | 示例值 | 说明 |
+        value = """| 参数 | 必填 | 推荐值 | 说明 |
 | --- | --- | --- | --- |
-| `service_name` | 否 | `"helloworld"` | 未指定时沿用 OTel 资源的服务名，缺省为 `bkmonitor-llm-agent`。 |
+| `service_name` | 否 | `"helloworld"` | 服务唯一标识，默认 `bkmonitor-llm-agent`。 |
 | `endpoint` | 是 | `"http://127.0.0.1:4318"` | OT 数据上报地址，请根据页面接入指引填写。 |
 | `api_key` | 是 | `"xxx"` | 蓝鲸 APM 应用 Token。 |"""
 

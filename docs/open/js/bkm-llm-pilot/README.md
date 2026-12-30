@@ -97,6 +97,8 @@ bkm-llm-pilot status
 - 输入输出与工具详情：在节点详情中查看标准 `parts` 结构的对话输入输出摘要、工具入参及返回结果。
 - Token 与缓存统计：查看单次及会话维度的输入 Token、输出 Token、缓存读写 Token 与推理 Token 用量，并支持按会话 ID 聚合多轮对话。
 
+按上例接入时，选择服务 `helloworld` 即可查看已接入 Agent 的调用链。
+
 ## 4. 了解更多
 
 * <a href="https://github.com/TencentBlueKing/bkmonitor-ecosystem" target="_blank">各语言、框架接入代码样例</a>

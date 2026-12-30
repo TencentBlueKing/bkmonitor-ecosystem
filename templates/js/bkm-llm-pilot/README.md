@@ -77,6 +77,8 @@ bkm-llm-pilot status
 
 {{VIEW_LLM_DATA}}
 
+按上例接入时，选择服务 `{{service_name}}` 即可查看已接入 Agent 的调用链。
+
 ## 4. 了解更多
 
 {{LEARN_MORE}}

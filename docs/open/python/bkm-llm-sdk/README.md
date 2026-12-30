@@ -74,9 +74,9 @@ pip install "bkm-llm-sdk[langchain]"
 
 在入口模块最顶部、导入任何框架包之前调用 `bkm_llm_sdk.init()`，以确保自动插桩正常挂载：
 
-| 参数 | 必填 | 示例值 | 说明 |
+| 参数 | 必填 | 推荐值 | 说明 |
 | --- | --- | --- | --- |
-| `service_name` | 否 | `"helloworld"` | 未指定时沿用 OTel 资源的服务名，缺省为 `bkmonitor-llm-agent`。 |
+| `service_name` | 否 | `"helloworld"` | 服务唯一标识，默认 `bkmonitor-llm-agent`。 |
 | `endpoint` | 是 | `"http://127.0.0.1:4318"` | OT 数据上报地址，请根据页面接入指引填写。 |
 | `api_key` | 是 | `"xxx"` | 蓝鲸 APM 应用 Token。 |
 
