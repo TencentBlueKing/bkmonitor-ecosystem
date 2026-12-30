@@ -37,7 +37,7 @@ bkm-llm-pilot status
 | --- | --- | --- |
 | `--endpoint` | 调用链上报地址 | {{endpoint_guide.http}} |
 | `--token` | 应用 Token | 替换前文提及的应用 `TOKEN` |
-| `--service-name` | 服务名（可选） | 请填写为 `{{service_name}}`。<br />默认为 `bkm-llm-pilot-<Agent 类型>`，如 `bkm-llm-pilot-codex`。 |
+| `--service-name` | 服务名（可选） | 默认按 Agent 类型生成，如 `bkm-llm-pilot-codex`。 |
 | `--agents` | Agent 代号（可选） | 默认为 `all`，自动发现本机已安装的 Agent。<br />多个代号用英文逗号分隔，如 `codex,antigravity`。 |
 
 ### 2.3 支持的 Agent
@@ -76,8 +76,6 @@ bkm-llm-pilot status
 重启所选客户端，按提示确认 Hook 或插件权限，然后发起一次新对话，例如“查看当前工作目录”。
 
 {{VIEW_LLM_DATA}}
-
-按上例接入时，选择服务 `{{service_name}}` 即可查看已接入 Agent 的调用链。
 
 ## 4. 了解更多
 

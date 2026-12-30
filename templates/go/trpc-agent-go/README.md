@@ -115,7 +115,7 @@ agent := newAgent()
 
 ### 2.3 关联配置
 
-| 环境变量 | 必需 | 推荐值 | 说明 |
+| 环境变量 | 必需 | 示例值 | 说明 |
 | --- | --- | --- | --- |
 | `OTLP_ENDPOINT` | 是 | `"{{access_config.otlp.http_endpoint_without_schema}}"` | OTLP/HTTP 地址，格式为 `host:port`，不含 `http://`。<br />{{endpoint_guide.host_port}} |
 | `TOKEN` | 是 | `"{{access_config.token}}"` | APM 接入指引提供的应用 Token。 |

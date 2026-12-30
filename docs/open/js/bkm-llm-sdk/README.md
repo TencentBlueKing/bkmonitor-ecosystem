@@ -68,9 +68,9 @@ npm install @blueking/bkm-llm-sdk openai
 
 在入口模块最顶部调用 `sdk.init()`。使用 CommonJS 时，在加载 `openai` 之前初始化即可自动采集 OpenAI 调用；使用 ES 模块时，在创建客户端后调用 `instrumentOpenAI(client)`：
 
-| 参数 | 必填 | 推荐值 | 说明 |
+| 参数 | 必填 | 示例值 | 说明 |
 | --- | --- | --- | --- |
-| `serviceName` | 否 | `"helloworld"` | 服务唯一标识，默认 `bkmonitor-llm-agent`。 |
+| `serviceName` | 否 | `"helloworld"` | 未指定时沿用 OTel 资源的服务名，缺省为 `bkmonitor-llm-agent`。 |
 | `endpoint` | 是 | `"http://127.0.0.1:4318"` | 请按页面接入指引填写，例如 `http://127.0.0.1:4318`。 |
 | `apiKey` | 是 | `"xxx"` | 蓝鲸 APM 应用 Token。 |
 

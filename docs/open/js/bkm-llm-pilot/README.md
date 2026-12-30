@@ -53,7 +53,7 @@ bkm-llm-pilot status
 | --- | --- | --- |
 | `--endpoint` | 调用链上报地址 | 请按页面接入指引填写，例如 `http://127.0.0.1:4318`。 |
 | `--token` | 应用 Token | 替换前文提及的应用 `TOKEN` |
-| `--service-name` | 服务名（可选） | 请填写为 `helloworld`。<br />默认为 `bkm-llm-pilot-<Agent 类型>`，如 `bkm-llm-pilot-codex`。 |
+| `--service-name` | 服务名（可选） | 默认按 Agent 类型生成，如 `bkm-llm-pilot-codex`。 |
 | `--agents` | Agent 代号（可选） | 默认为 `all`，自动发现本机已安装的 Agent。<br />多个代号用英文逗号分隔，如 `codex,antigravity`。 |
 
 ### 2.3 支持的 Agent
@@ -96,8 +96,6 @@ bkm-llm-pilot status
 - Agent 执行线：展示 `invoke_agent`、`chat`（模型调用）与 `execute_tool`（工具执行）的父子链路和耗时分布。
 - 输入输出与工具详情：在节点详情中查看标准 `parts` 结构的对话输入输出摘要、工具入参及返回结果。
 - Token 与缓存统计：查看单次及会话维度的输入 Token、输出 Token、缓存读写 Token 与推理 Token 用量，并支持按会话 ID 聚合多轮对话。
-
-按上例接入时，选择服务 `helloworld` 即可查看已接入 Agent 的调用链。
 
 ## 4. 了解更多
 
