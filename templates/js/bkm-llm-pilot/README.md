@@ -28,14 +28,14 @@
 ```shell
 npm install -g @blueking/bkm-llm-pilot
 
-bkm-llm-pilot install --endpoint "{{access_config.otlp.http_endpoint}}" --token "{{access_config.token}}" --service-name "{{service_name}}"
+bkm-llm-pilot install --endpoint "{{access_config.otlp.http_endpoint}}" --token "fixe:替换为申请到的 Token"
 
 bkm-llm-pilot status
 ```
 
 | 配置 | 描述 | 备注 |
 | --- | --- | --- |
-| `--endpoint` | 调用链上报地址 | 国内站点请填写「`{{access_config.otlp.http_endpoint}}`」，<br />其他环境、跨云场景请按页面接入指引填写。 |
+| `--endpoint` | 调用链上报地址 | {{endpoint_guide.http}} |
 | `--token` | 应用 Token | 替换前文提及的应用 `TOKEN` |
 | `--service-name` | 服务名（可选） | 请填写为 `{{service_name}}`。<br />默认为 `bkm-llm-pilot-<Agent 类型>`，如 `bkm-llm-pilot-codex`。 |
 | `--agents` | Agent 代号（可选） | 默认为 `all`，自动发现本机已安装的 Agent。<br />多个代号用英文逗号分隔，如 `codex,antigravity`。 |

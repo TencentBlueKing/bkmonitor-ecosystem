@@ -36,7 +36,7 @@ docker build -t helloworld-java .
 | 参数                   | 推荐值                                | 说明                                        |
 |----------------------|------------------------------------|-------------------------------------------|
 | `TOKEN`              | `""`                               | APM 应用 `Token`。                            |
-| `PROFILING_ENDPOINT` | `"http://127.0.0.1:4318/pyroscope"` | Profiling 数据上报地址，请根据页面指引提供的 HTTP 接入地址进行填写。<br />推荐值为「国内站点」，其他环境、跨云场景请根据页面服务接入指引填写。 |
+| `PROFILING_ENDPOINT` | `"http://127.0.0.1:4318/pyroscope"` | Profiling 数据上报地址，请根据页面指引提供的 HTTP 接入地址进行填写。 |
 | `SERVICE_NAME`       | `"helloworld"`                     | 服务唯一标识，一个应用可以有多个服务，通过该属性区分。                |
 | `ENABLE_PROFILING`   | `false`                            | 是否启用性能分析上报。                                |
 

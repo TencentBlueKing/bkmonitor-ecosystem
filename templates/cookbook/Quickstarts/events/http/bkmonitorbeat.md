@@ -163,7 +163,7 @@ Usage of /usr/local/gse2_bkte/plugins/bin/bkmonitorbeat:
 |`report.bk_data_id`       |  Integer     | ❗❗【非常重要】 数据 ID（Data ID），自定义事件数据源唯一标识。   |
 |`report.agent.address`    |  String      | GSE Agent Data IPC（（进程间通信））路径。  |
 |`report.http.token`       |  String      | ❗❗【非常重要】 自定义事件数据源 Token。   |
-|`report.http.server`      |  String      | ❗❗【非常重要】  数据上报接口地址，国内站点请填写「 {{access_config.custom.http}} 」，其他环境、跨云场景请根据页面接入指引填写。  |
+|`report.http.server`      |  String      | ❗❗【非常重要】数据上报接口地址（`Access URL`）。<br />{{endpoint_guide.push}} |
 |`report.event.timestamp`  |  Long        | 毫秒级别时间戳，如不指定，则默认采用系统时间。   |
 |`report.type`             |  String      | 报告的类型标识符。   |
 |`report.message.body`     |  String      | 消息的主体内容，包含核心信息或详细数据。  |
@@ -215,7 +215,7 @@ cd /usr/local/gse2_bkte/plugins/bin/
 ``` shell
 #  ❗❗【非常重要】 data_id 标识上报的数据类型，配置为应用数据 ID。
 #  ❗❗【非常重要】 access_token 认证令牌，用于接口鉴定，配置为应用 TOKEN。
-#  ❗❗【非常重要】数据上报接口地址（`Access URL`），国内站点请填写「 {{access_config.custom.http}} 」，其他环境、跨云场景请根据页面接入指引填写。
+# ❗❗【非常重要】请按接入指引填写上报地址。
 
 cd /usr/local/gse2_bkte/plugins/bin/
 
@@ -271,7 +271,7 @@ cd /usr/local/gse2_bkte/plugins/bin/
 ```shell
 #  ❗❗【非常重要】report.http.token：认证令牌，用于接口鉴定，配置为应用 TOKEN。
 #  ❗❗【非常重要】report.bk_data_id：标识上报的数据类型，配置为应用数据 ID。
-#  ❗❗【非常重要】report.http.server：数据上报接口地址，国内站点请填写「 {{access_config.custom.http}} 」，其他环境、跨云场景请根据页面接入指引填写。
+# ❗❗【非常重要】请按接入指引填写上报地址。
 
 cd /usr/local/gse2_bkte/plugins/bin/
 

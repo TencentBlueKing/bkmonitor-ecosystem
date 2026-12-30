@@ -42,7 +42,7 @@ cd bkmonitor-ecosystem/examples/metrics/http/curl
 | ------------ | ------------------- | ---------------------------- |
 |`-t`       |String     |❗❗【非常重要】 自定义指标数据源 `Token`。   |
 |`-d`       |Integer    |❗❗【非常重要】 数据 ID（`Data ID`），自定义指标数据源唯一标识。|
-|`-a`       |String     |❗❗【非常重要】 数据上报接口地址（`Access URL`），国内站点请填写「 http://127.0.0.1:10205/v2/push/ 」，其他环境、跨云场景请根据页面接入指引填写。 |
+|`-a`       |String     | ❗❗【非常重要】数据上报接口地址（`Access URL`）。<br />请按页面接入指引填写，例如 `http://127.0.0.1:10205/v2/push/`。 |
 |`-i`       |Integer    |上报间隔时间（秒）。|
 
 ### 2.3 运行样例
@@ -54,7 +54,7 @@ cd bkmonitor-ecosystem/examples/metrics/http/curl
 ```shell
 export TOKEN="fixme:替换为申请到的 Token" # ❗❗【非常重要】 自定义指标数据源 Token。
 export DATA_ID="fixme:替换为申请到的 DataID"  # ❗❗【非常重要】 数据 ID（`Data ID`），自定义指标数据源唯一标识。
-#❗❗【非常重要】指标上报地址，国内站点请填写「 http://127.0.0.1:10205/v2/push/ 」，其他环境、跨云场景请根据页面接入指引填写。
+# ❗❗【非常重要】请按接入指引填写上报地址。
 export ACCESS_URL="fixme"
 ./report_metrics.sh -t $TOKEN -d $DATA_ID -a $ACCESS_URL -i $INTERVAL
 ```

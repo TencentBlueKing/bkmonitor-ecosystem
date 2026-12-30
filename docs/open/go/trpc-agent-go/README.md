@@ -127,7 +127,7 @@ agent := newAgent()
 
 | 环境变量 | 必需 | 推荐值 | 说明 |
 | --- | --- | --- | --- |
-| `OTLP_ENDPOINT` | 是 | `"127.0.0.1:4318"` | APM 接入指引提供的 HTTP OTLP 地址，格式为 `host:port`，不包含 `http://`。其他环境、跨云场景请根据页面接入指引填写。 |
+| `OTLP_ENDPOINT` | 是 | `"127.0.0.1:4318"` | OTLP/HTTP 地址，格式为 `host:port`，不含 `http://`。<br />请按页面接入指引填写，例如 `127.0.0.1:4318`。 |
 | `TOKEN` | 是 | `"xxx"` | APM 接入指引提供的应用 Token。 |
 | `SERVICE_NAME` | 否 | `"helloworld"` | APM 服务名；未设置时使用代码中的 `serviceName`。 |
 | `OPENAI_API_KEY` | 是 | `<模型 API Key>` | OpenAI 兼容模型服务的 API Key。 |

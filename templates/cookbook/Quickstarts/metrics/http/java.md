@@ -41,7 +41,7 @@ cd {{ECOSYSTEM_REPOSITORY_NAME}}/examples/metrics/http/java
 |------------|---------|----------------------------------------------------------------------------------------------------|
 | `TOKEN`    | String  | ❗❗【非常重要】 自定义指标数据源 `Token`。                                                                               |
 | `DATA_ID`  | Integer | ❗❗【非常重要】 数据 ID（`Data ID`），自定义指标数据源唯一标识。                                                                         |
-| `API_URL`  | String  | ❗❗【非常重要】 数据上报接口地址（`Access URL`），国内站点请填写「 {{access_config.custom.http}} 」，其他环境、跨云场景请根据页面接入指引填写。 |
+| `API_URL`  | String  | ❗❗【非常重要】数据上报接口地址（`Access URL`）。<br />{{endpoint_guide.push}} |
 | `INTERVAL` | Integer | 数据上报间隔，默认值为 60 秒。       ​​                                                             |
 
 ### 2.3 运行样例
@@ -93,7 +93,7 @@ import java.util.concurrent.TimeUnit;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 public class Main {
-    // ❗❗【非常重要】数据上报接口地址（Access URL） 国内站点请填写「 {{access_config.custom.http}} 」其他环境、跨云场景请根据页面接入指引填写
+    // ❗❗【非常重要】请按接入指引填写上报地址。
     private static final String API_URL = System.getenv("API_URL");
     // ❗❗【非常重要】认证令牌，用于接口鉴定，配置为应用 TOKEN
     private static final String TOKEN = System.getenv("TOKEN");

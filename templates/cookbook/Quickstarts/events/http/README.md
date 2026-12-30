@@ -33,7 +33,7 @@ Arguments
 | `data_id`      | Integer         | ❗❗【非常重要】标识上报的数据类型，配置为应用数据 `ID`。                                                              |
 | `access_token` | String          | ❗❗【非常重要】认证令牌，用于接口鉴定，配置为应用 `TOKEN`。                                                           |
 | `data`         | List<EventData> | 上报事件列表，支持同时上报多跟事件。                                                                           |
-| `API_URL`      | String          | ❗❗【非常重要】数据上报接口地址（`Access URL`），国内站点请填写「 {{access_config.custom.http}} 」，其他环境、跨云场景请根据页面接入指引填写 |
+| `API_URL`      | String          | ❗❗【非常重要】数据上报接口地址（`Access URL`）。<br />{{endpoint_guide.push}} |
 
 EventData
 
@@ -55,7 +55,7 @@ Event
 
 ```shell
 #!/bin/bash
-#　❗❗【非常重要】API_URL：数据上报接口地址（`Access URL`），国内站点请填写「 {{access_config.custom.http}} 」，其他环境、跨云场景请根据页面接入指引填写。
+# ❗❗【非常重要】请按接入指引填写上报地址。
 # ❗❗【非常重要】 data_id：标识上报的数据类型，配置为应用数据 ID。
 # ❗❗【非常重要】access_token：认证令牌，用于接口鉴定，配置为应用 TOKEN。
 # event_name：事件标识名，最大长度128。

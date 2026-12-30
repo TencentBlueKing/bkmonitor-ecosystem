@@ -35,7 +35,7 @@ OTLP/HTTP 调用链上报使用 HTTP POST 请求。默认路径为 `/v1/traces`�
 | --- | --- | --- |
 | `TOKEN` | 是 | ❗❗【非常重要】APM 应用 Token，上报时必须通过 `x-bk-token` Header 传递。 |
 | `SERVICE_NAME` | 是 | ❗❗【非常重要】服务唯一标识，写入 Resource 的 `service.name`；一个 APM 应用可以包含多个服务。 |
-| `OTLP_ENDPOINT` | 是 | ❗❗【非常重要】OTLP HTTP 根地址。国内站点默认是「http://127.0.0.1:4318」，其他环境、跨云场景请根据页面接入指引填写；上报调用链时在末尾追加 `/v1/traces`。 |
+| `OTLP_ENDPOINT` | 是 | ❗❗【非常重要】OTLP HTTP 根地址。上报调用链时在末尾追加 `/v1/traces`。<br />请按页面接入指引填写，例如 `http://127.0.0.1:4318`。 |
 
 #### 2.2.1 发送一条调用链
 
@@ -50,7 +50,7 @@ TOKEN="fixme"
 # ❗❗【非常重要】服务唯一标识，最终写入 Resource 的 service.name。
 SERVICE_NAME="http-trace-demo"
 
-# ❗❗【非常重要】OTLP HTTP 根地址。国内站点默认是「http://127.0.0.1:4318」，其他环境、跨云场景请根据页面接入指引填写。
+# ❗❗【非常重要】OTLP HTTP 根地址。
 OTLP_ENDPOINT="http://127.0.0.1:4318"
 
 TRACE_ID="$(openssl rand -hex 16)"

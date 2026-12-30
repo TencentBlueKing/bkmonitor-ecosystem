@@ -44,14 +44,14 @@
 ```shell
 npm install -g @blueking/bkm-llm-pilot
 
-bkm-llm-pilot install --endpoint "http://127.0.0.1:4318" --token "xxx" --service-name "helloworld"
+bkm-llm-pilot install --endpoint "http://127.0.0.1:4318" --token "fixe:替换为申请到的 Token"
 
 bkm-llm-pilot status
 ```
 
 | 配置 | 描述 | 备注 |
 | --- | --- | --- |
-| `--endpoint` | 调用链上报地址 | 国内站点请填写「`http://127.0.0.1:4318`」，<br />其他环境、跨云场景请按页面接入指引填写。 |
+| `--endpoint` | 调用链上报地址 | 请按页面接入指引填写，例如 `http://127.0.0.1:4318`。 |
 | `--token` | 应用 Token | 替换前文提及的应用 `TOKEN` |
 | `--service-name` | 服务名（可选） | 请填写为 `helloworld`。<br />默认为 `bkm-llm-pilot-<Agent 类型>`，如 `bkm-llm-pilot-codex`。 |
 | `--agents` | Agent 代号（可选） | 默认为 `all`，自动发现本机已安装的 Agent。<br />多个代号用英文逗号分隔，如 `codex,antigravity`。 |

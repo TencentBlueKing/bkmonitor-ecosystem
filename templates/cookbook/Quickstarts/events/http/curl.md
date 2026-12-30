@@ -40,7 +40,7 @@ cd {{ECOSYSTEM_REPOSITORY_NAME}}/examples/events/curl
 | ------------ | ------------------- | ---------------------------- |
 |`TOKEN`       |String      |❗❗【非常重要】自定义指标数据源 `Token`。  |
 |`DATA_ID`       |Integer     |❗❗【非常重要】数据 ID（`Data ID`），自定义指标数据源唯一标识。|
-|`API_URL`       |String         |❗❗【非常重要】数据上报接口地址（`Access URL`），国内站点请填写「 {{access_config.custom.http}} 」，其他环境、跨云场景请根据页面接入指引填写。|
+|`API_URL`       |String         | ❗❗【非常重要】数据上报接口地址（`Access URL`）。<br />{{endpoint_guide.push}} |
 |`INTERVAL` |Integer     |上报间隔（单位为秒），默认 60 秒上报一次。​ |
 
 ### 2.3 运行样例
@@ -54,7 +54,7 @@ cd {{ECOSYSTEM_REPOSITORY_NAME}}/examples/events/curl
 export TOKEN="fixme:替换为申请到的 Token"
 # ❗❗【非常重要】标识上报的数据类型，配置为应用数据 `ID`。
 export DATA_ID="fixme:替换为申请到的 DataID"
-# ❗❗【非常重要】数据上报接口地址（`Access URL`），国内站点请填写「 {{access_config.custom.http}} 」，其他环境、跨云场景请根据页面接入指引填写。
+# ❗❗【非常重要】请按接入指引填写上报地址。
 export API_URL="fixme"
 ./report_event.sh -t $TOKEN -d $DATA_ID -a $API_URL -i $INTERVAL
 ```
@@ -78,7 +78,7 @@ export API_URL="fixme"
 #!/bin/bash
 
 # ===== 默认配置 =====
-# ❗❗【非常重要】数据上报接口地址（`Access URL`），国内站点请填写「 {{access_config.custom.http}} 」，其他环境、跨云场景请根据页面接入指引填写。
+# ❗❗【非常重要】请按接入指引填写上报地址。
 API_URL="fixme"
 # ❗❗【非常重要】标识上报的数据类型，配置为应用数据 `ID`。
 DATA_ID=0000000

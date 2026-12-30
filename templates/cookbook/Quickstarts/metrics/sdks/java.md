@@ -39,7 +39,7 @@ cd {{ECOSYSTEM_REPOSITORY_NAME}}/examples/metrics/sdks/java
 | 参数             | 类型         | 描述                                                                                                 |
 |----------------|------------|----------------------------------------------------------------------------------------------------|
 | `TOKEN`       | String     | ❗❗【非常重要】 自定义指标数据源 `Token`。                                                                               |
-| `API_URL`      | String     | ❗❗【非常重要】 数据上报接口地址（`Access URL`），国内站点请填写「 {{access_config.custom.sdk}} 」，其他环境、跨云场景请根据页面接入指引填写。 |
+| `API_URL`      | String     | ❗❗【非常重要】数据上报接口地址（`Access URL`）。<br />{{endpoint_guide.prometheus}} |
 | `INTERVAL`     | Integer    | 数据上报间隔，默认值为 60 秒。                                                             |
 | `METRICS_PORT` | Integer  　| 指标暴露端口，默认 2323。                                                                                    |
 

@@ -46,7 +46,7 @@ cd bkmonitor-ecosystem/examples/events/cpp
 | ------------ | ------------------- | ---------------------------- |
 |`TOKEN`       |String      |❗❗【非常重要】自定义事件数据源 `Token`。  |
 |`DATA_ID`       |Integer     |❗❗【非常重要】数据 ID（`Data ID`），自定义事件数据源唯一标识。|
-|`API_URL`       |String         |❗❗【非常重要】数据上报接口地址（`Access URL`），国内站点请填写「 http://127.0.0.1:10205/v2/push/ 」，其他环境、跨云场景请根据页面接入指引填写。|
+|`API_URL`       |String         | ❗❗【非常重要】数据上报接口地址（`Access URL`）。<br />请按页面接入指引填写，例如 `http://127.0.0.1:10205/v2/push/`。 |
 |`INTERVAL` |Integer     |上报间隔（单位为秒），默认 60 秒上报一次。​ |
 
 ### 2.3 运行样例
