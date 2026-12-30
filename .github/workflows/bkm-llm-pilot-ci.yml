@@ -10,6 +10,7 @@ on:
   push:
     branches: [master]
     paths: *pilot-paths
+  workflow_call:
 
 permissions:
   contents: read
@@ -35,12 +36,21 @@ jobs:
           node-version: 22
       - run: npm test
       - name: Verify packaged CLI
+        id: package
         shell: bash
         run: |
           set -euo pipefail
-          npm pack
-          npm install --global --ignore-scripts ./blueking-bkm-llm-pilot-*.tgz
+          tarball=$(npm pack --silent)
+          npm install --global --ignore-scripts "./$tarball"
           bkm-llm-pilot --help
+          echo "tarball=$tarball" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v7
+        if: github.event_name == 'release' && runner.os == 'Linux'
+        with:
+          name: bkm-llm-pilot
+          path: sdks/nodejs/bkm-llm-pilot/${{ steps.package.outputs.tarball }}
+          if-no-files-found: error
+          retention-days: 2
       - name: Verify Windows service lifecycle
         if: runner.os == 'Windows'
         timeout-minutes: 6
