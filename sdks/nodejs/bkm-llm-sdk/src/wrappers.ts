@@ -169,6 +169,31 @@ export class Invocation {
   }
 }
 
+function operationAttributes(
+  operation: Operation,
+  options: SpanOptions,
+  name: string,
+  model: string | undefined,
+  parent: Context,
+) {
+  const attrs = contextAttributes(parent);
+  attrs['gen_ai.operation.name'] = operation;
+  if (model) attrs['gen_ai.request.model'] = model;
+  if (options.provider) attrs['gen_ai.provider.name'] = options.provider;
+  if (operation === 'invoke_agent') {
+    attrs['gen_ai.agent.name'] = name;
+    if (options.agentId) attrs['gen_ai.agent.id'] = options.agentId;
+    if (options.description) attrs['gen_ai.agent.description'] = options.description;
+  }
+  if (operation === 'invoke_workflow') attrs['gen_ai.workflow.name'] = name;
+  if (operation === 'execute_tool') {
+    attrs['gen_ai.tool.name'] = name;
+    attrs['gen_ai.tool.type'] = options.toolType ?? 'function';
+    if (options.description) attrs['gen_ai.tool.description'] = options.description;
+  }
+  return attrs;
+}
+
 /** @internal */
 export function start(
   operation: Operation,
@@ -188,21 +213,7 @@ export function start(
       if (typeof first?.model === 'string') model = first.model;
     });
 
-  const attrs = contextAttributes(parent);
-  attrs['gen_ai.operation.name'] = operation;
-  if (modelOp && model) attrs['gen_ai.request.model'] = model;
-  if (options.provider) attrs['gen_ai.provider.name'] = options.provider;
-  if (operation === 'invoke_agent') {
-    attrs['gen_ai.agent.name'] = name;
-    if (options.agentId) attrs['gen_ai.agent.id'] = options.agentId;
-    if (options.description) attrs['gen_ai.agent.description'] = options.description;
-  }
-  if (operation === 'invoke_workflow') attrs['gen_ai.workflow.name'] = name;
-  if (operation === 'execute_tool') {
-    attrs['gen_ai.tool.name'] = name;
-    attrs['gen_ai.tool.type'] = options.toolType ?? 'function';
-    if (options.description) attrs['gen_ai.tool.description'] = options.description;
-  }
+  const attrs = operationAttributes(operation, options, name, modelOp ? model : undefined, parent);
   const recording = begin(runtime.handler, tracer, operation, { ...options, model }, parent);
   const { span } = recording;
   span.setAttributes(attrs);

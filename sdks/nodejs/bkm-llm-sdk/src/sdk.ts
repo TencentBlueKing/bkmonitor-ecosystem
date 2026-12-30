@@ -12,6 +12,7 @@ import { logs } from '@opentelemetry/api-logs';
 import { AsyncLocalStorageContextManager } from '@opentelemetry/context-async-hooks';
 import { CompositePropagator, W3CBaggagePropagator, W3CTraceContextPropagator } from '@opentelemetry/core';
 import {
+  type Resource,
   resourceFromAttributes,
   defaultResource,
   detectResources,
@@ -68,16 +69,14 @@ function onExit() {
   void shutdown().catch((error) => diag.error('SDK shutdown failed', error));
 }
 
-export function init(config: InitOptions = {}): string[] {
-  if (initialized || !enabled(config.enabled)) return [];
+function validateSections(config: InitOptions) {
   for (const group of [...sectionNames.map((name) => config[name]), config.traces?.exporter]) {
     if (group !== undefined && (!group || typeof group !== 'object' || Array.isArray(group)))
       throw new TypeError('Expected configuration object');
   }
-  const tracesOn = enabled(config.traces?.enabled),
-    logsOn = enabled(config.logs?.enabled),
-    metricsOn = enabled(config.metrics?.enabled);
-  if (!tracesOn && !logsOn && !metricsOn) return [];
+}
+
+function traceOptions(config: InitOptions) {
   for (const group of [config, config.traces]) {
     if (group && ('captureContent' in group || 'capture_content' in group))
       throw new TypeError('Use traces.exporter.captureContent');
@@ -95,6 +94,88 @@ export function init(config: InitOptions = {}): string[] {
     if (n !== undefined && (!Number.isSafeInteger(n) || n < 1))
       throw new RangeError('Expected a positive integer');
   }
+  return { options, auto };
+}
+
+type Outputs = ReturnType<typeof exporters>;
+
+function initTracing(
+  config: InitOptions,
+  options: TraceExporterConfig,
+  exporter: Outputs['traces'],
+  resource: Resource,
+) {
+  const manager = new AsyncLocalStorageContextManager();
+  if (context.setGlobalContextManager(manager)) {
+    manager.enable();
+    cleanup.push(() => context.disable());
+  }
+  if (
+    propagation.setGlobalPropagator(
+      new CompositePropagator({
+        propagators: [new W3CTraceContextPropagator(), new W3CBaggagePropagator()],
+      }),
+    )
+  )
+    cleanup.push(() => propagation.disable());
+  const batch = new BatchSpanProcessor({
+    exporter: new BkGenAiSpanExporter(exporter, options),
+    maxExportBatchSize: options.maxExportBatchSize,
+    maxQueueSize: Math.max(2048, options.maxExportBatchSize ?? 0),
+  });
+  const provider = new TracerProvider({ resource, spanProcessors: [new ContextProcessor(), batch] });
+  const owned = trace.setGlobalTracerProvider(provider);
+  if (owned) {
+    const registered = trace.getTracerProvider();
+    cleanup.push(() => {
+      if (trace.getTracerProvider() === registered) trace.disable();
+    });
+  }
+  // OTel JS 2.x providers have immutable processor lists.
+  if (owned || config.endpoint || config.apiKey || config.headers) {
+    providers.push(provider);
+    runtime.tracer = provider.getTracer('bkm-llm-sdk');
+  } else {
+    void provider.shutdown();
+    runtime.tracer = trace.getTracer('bkm-llm-sdk');
+  }
+  runtime.options = options;
+}
+
+function initLogs(exporter: Outputs['logs'], resource: Resource) {
+  const provider = new LoggerProvider({
+    resource,
+    processors: [new BatchLogRecordProcessor({ exporter })],
+  });
+  if (logs.setGlobalLoggerProvider(provider) === provider) {
+    providers.push(provider);
+    cleanup.push(() => {
+      if (logs.getLoggerProvider() === provider) logs.disable();
+    });
+  } else void provider.shutdown();
+}
+
+function initMetrics(exporter: Outputs['metrics'], resource: Resource) {
+  const provider = new MeterProvider({
+    resource,
+    readers: [new PeriodicExportingMetricReader({ exporter })],
+  });
+  if (metrics.setGlobalMeterProvider(provider)) {
+    providers.push(provider);
+    cleanup.push(() => {
+      if (metrics.getMeterProvider() === provider) metrics.disable();
+    });
+  } else void provider.shutdown();
+}
+
+export function init(config: InitOptions = {}): string[] {
+  if (initialized || !enabled(config.enabled)) return [];
+  validateSections(config);
+  const tracesOn = enabled(config.traces?.enabled),
+    logsOn = enabled(config.logs?.enabled),
+    metricsOn = enabled(config.metrics?.enabled);
+  if (!tracesOn && !logsOn && !metricsOn) return [];
+  const { options, auto } = traceOptions(config);
   const output = exporters(config);
   const env = detectResources({ detectors: [envDetector] });
   const name =
@@ -108,67 +189,11 @@ export function init(config: InitOptions = {}): string[] {
   initialized = true;
   try {
     if (tracesOn) {
-      const manager = new AsyncLocalStorageContextManager();
-      if (context.setGlobalContextManager(manager)) {
-        manager.enable();
-        cleanup.push(() => context.disable());
-      }
-      if (
-        propagation.setGlobalPropagator(
-          new CompositePropagator({
-            propagators: [new W3CTraceContextPropagator(), new W3CBaggagePropagator()],
-          }),
-        )
-      )
-        cleanup.push(() => propagation.disable());
-      const batch = new BatchSpanProcessor({
-        exporter: new BkGenAiSpanExporter(output.traces, options),
-        maxExportBatchSize: options.maxExportBatchSize,
-        maxQueueSize: Math.max(2048, options.maxExportBatchSize ?? 0),
-      });
-      const provider = new TracerProvider({ resource, spanProcessors: [new ContextProcessor(), batch] });
-      const owned = trace.setGlobalTracerProvider(provider);
-      if (owned) {
-        const registered = trace.getTracerProvider();
-        cleanup.push(() => {
-          if (trace.getTracerProvider() === registered) trace.disable();
-        });
-      }
-      // OTel JS 2.x providers have immutable processor lists.
-      if (owned || config.endpoint || config.apiKey || config.headers) {
-        providers.push(provider);
-        runtime.tracer = provider.getTracer('bkm-llm-sdk');
-      } else {
-        void provider.shutdown();
-        runtime.tracer = trace.getTracer('bkm-llm-sdk');
-      }
-      runtime.options = options;
+      initTracing(config, options, output.traces, resource);
       if (auto && installOpenAI(cleanup)) active.push('openai');
     }
-    if (logsOn) {
-      const provider = new LoggerProvider({
-        resource,
-        processors: [new BatchLogRecordProcessor({ exporter: output.logs })],
-      });
-      if (logs.setGlobalLoggerProvider(provider) === provider) {
-        providers.push(provider);
-        cleanup.push(() => {
-          if (logs.getLoggerProvider() === provider) logs.disable();
-        });
-      } else void provider.shutdown();
-    }
-    if (metricsOn) {
-      const provider = new MeterProvider({
-        resource,
-        readers: [new PeriodicExportingMetricReader({ exporter: output.metrics })],
-      });
-      if (metrics.setGlobalMeterProvider(provider)) {
-        providers.push(provider);
-        cleanup.push(() => {
-          if (metrics.getMeterProvider() === provider) metrics.disable();
-        });
-      } else void provider.shutdown();
-    }
+    if (logsOn) initLogs(output.logs, resource);
+    if (metricsOn) initMetrics(output.metrics, resource);
     const tracer = runtime.tracer;
     if (tracer) {
       const meter = metricsOn ? metrics.getMeter('bkm-llm-sdk') : createNoopMeter();
