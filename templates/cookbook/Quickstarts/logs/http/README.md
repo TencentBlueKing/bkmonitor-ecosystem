@@ -116,7 +116,7 @@ OTLP/HTTP 日志上报使用 HTTP POST 请求。默认日志上报路径为 `/v1
 # ❗❗【非常重要】认证令牌，用于接口鉴权，请替换为页面提供的日志数据源 Token。
 TOKEN="fixme"
 
-# ❗❗【非常重要】请按接入指引填写上报地址。
+# ❗❗【非常重要】上报地址，国内站点默认是「{{access_config.otlp.http_endpoint}}/v1/logs」，其他环境、跨云场景请根据页面接入指引填写。
 API_URL="{{access_config.otlp.http_endpoint}}/v1/logs"
 
 TIME_UNIX_NANO="$(($(date +%s) * 1000000000))"

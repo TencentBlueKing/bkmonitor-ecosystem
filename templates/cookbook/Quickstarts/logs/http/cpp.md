@@ -193,7 +193,8 @@ static size_t write_cb(void* data, size_t size, size_t nmemb, std::string* out) 
 void do_post(const json& payload) {
     // ❗❗【非常重要】认证令牌，用于接口鉴权，请替换为页面提供的日志数据源 Token。
     std::string token = get_env("TOKEN", "fixme");
-    // ❗❗【非常重要】请按接入指引填写上报地址。
+    // ❗❗【非常重要】上报地址，国内站点默认是「 {{access_config.otlp.http_endpoint}}/v1/logs 」，
+    // 其他环境、跨云场景请根据页面接入指引填写
     std::string api_url = get_env("API_URL",
                                   "{{access_config.otlp.http_endpoint}}/v1/logs");
 

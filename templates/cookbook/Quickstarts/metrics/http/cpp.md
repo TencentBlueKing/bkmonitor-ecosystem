@@ -142,7 +142,8 @@ int sendReport(const std::string& api_url, const std::string& token,
 }
 {% endraw %}
 int main() {
-    // ❗❗【非常重要】请按接入指引填写上报地址。
+    // ❗❗【非常重要】数据上报接口地址（`Access URL`），国内站点请填写「 {{access_config.custom.http}} 」，
+    // 其他环境、跨云场景请根据页面接入指引填写
     std::string api_url = getEnv("API_URL");
     // ❗❗【非常重要】认证令牌，用于接口鉴定，配置为应用 TOKEN
     std::string token = getEnv("TOKEN");

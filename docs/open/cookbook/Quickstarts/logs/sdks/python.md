@@ -55,7 +55,8 @@ from opentelemetry.sdk.resources import Resource
 
 # ❗❗【非常重要】认证令牌，用于接口鉴权，请替换为页面提供的日志数据源 Token。
 token = os.environ.get("TOKEN", "fixme")
-# ❗❗【非常重要】请按接入指引填写上报地址。
+# ❗❗【非常重要】上报地址，国内站点默认是「 http://127.0.0.1:4318/v1/logs 」，
+# 其他环境、跨云场景请根据页面接入指引填写
 api_url = os.environ.get("API_URL", "http://127.0.0.1:4318/v1/logs")
 
 # 创建 OTLP HTTP Log Exporter，注入认证 Header
@@ -130,7 +131,8 @@ logger.setLevel(logging.DEBUG)
 
 # ❗❗【非常重要】认证令牌，用于接口鉴权，请替换为页面提供的日志数据源 Token。
 TOKEN = os.environ.get("TOKEN", "fixme")
-# ❗❗【非常重要】请按接入指引填写上报地址。
+# ❗❗【非常重要】上报地址，国内站点默认是「 http://127.0.0.1:4318/v1/logs 」，
+# 其他环境、跨云场景请根据页面接入指引填写
 API_URL = os.environ.get("API_URL", "http://127.0.0.1:4318/v1/logs")
 
 # ---------- 初始化 OTel LoggerProvider ----------

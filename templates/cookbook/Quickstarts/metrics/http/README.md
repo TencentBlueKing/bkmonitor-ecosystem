@@ -54,8 +54,8 @@ MetricData
 ```shell
 #!/bin/bash
 load_5min=$(echo "scale=2; 70 + ($RANDOM / 327.67) * 25" | bc)
-# ❗❗【非常重要】请按接入指引填写上报地址。
-API_URL={{access_config.custom.http}}
+#　❗❗【非常重要】API_URL：数据上报接口地址（`Access URL`），国内站点请填写「 {{access_config.custom.http}} 」，其他环境、跨云场景请根据页面接入指引填写。
+API_URL={{access_config.custom.http}}    #直连区域可填此IP。
 # data_id: 修改为申请到的数据 ID。 ❗❗【非常重要】 数据 ID（`Data ID`），自定义指标数据源唯一标识。
 # access_token:修改为申请到的 Token。 ❗❗【非常重要】 自定义指标数据源 `Token`。
 # metrics：自定义所需的指标
@@ -75,6 +75,7 @@ REPORT_DATA='{
         "timestamp": '"$(date +%s%3N)"'
     }]
 }'
+# ❗❗【非常重要】 数据上报接口地址（`Access URL`），国内站点请填写「 {{access_config.custom.http}} 」，其他环境、跨云场景请根据页面接入指引填写。
 curl -g -X POST ${API_URL} -d "${REPORT_DATA}"
 ```
 

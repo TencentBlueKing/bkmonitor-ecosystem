@@ -99,7 +99,9 @@ public class Main {
 
     // ❗❗【非常重要】认证令牌，用于接口鉴权，请替换为页面提供的日志数据源 Token。
     private static final String DEFAULT_TOKEN = "fixme";
-    // ❗❗【非常重要】请按接入指引填写日志上报地址。
+    /** ❗❗【非常重要】上报地址，国内站点默认是「http://127.0.0.1:4318/v1/logs」，
+        * 其他环境、跨云场景请根据页面接入指引填写
+        */
     private static final String DEFAULT_API_URL = "http://127.0.0.1:4318/v1/logs";
     private static final int HTTP_TIMEOUT_SECONDS = 10;
 

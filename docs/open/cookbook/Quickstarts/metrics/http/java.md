@@ -93,7 +93,7 @@ import java.util.concurrent.TimeUnit;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 public class Main {
-    // ❗❗【非常重要】请按接入指引填写上报地址。
+    // ❗❗【非常重要】数据上报接口地址（Access URL） 国内站点请填写「 http://127.0.0.1:10205/v2/push/ 」其他环境、跨云场景请根据页面接入指引填写
     private static final String API_URL = System.getenv("API_URL");
     // ❗❗【非常重要】认证令牌，用于接口鉴定，配置为应用 TOKEN
     private static final String TOKEN = System.getenv("TOKEN");

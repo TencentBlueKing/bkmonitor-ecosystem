@@ -68,7 +68,7 @@ func getEnv(key, defaultValue string) string {
 }
 
 // newHttpExporter 创建 OTLP HTTP 日志导出器。
-// endpointURL 为完整上报地址（例如 {{access_config.otlp.http_endpoint}}/v1/logs），
+// endpointURL 为完整上报地址（例如 http://127.0.0.1:4318/v1/logs），
 // SDK 通过 WithEndpointURL 自动解析协议和路径。
 func newHttpExporter(endpointURL, token string) (*otlploghttp.Exporter, error) {
 	return otlploghttp.New(
@@ -80,7 +80,8 @@ func newHttpExporter(endpointURL, token string) (*otlploghttp.Exporter, error) {
 
 // ❗❗【非常重要】认证令牌，用于接口鉴权，请替换为页面提供的日志数据源 Token。
 token := getEnv("TOKEN", "fixme")
-// ❗❗【非常重要】请按接入指引填写上报地址。
+// ❗❗【非常重要】上报地址，国内站点默认是「 {{access_config.otlp.http_endpoint}}/v1/logs 」，
+// 其他环境、跨云场景请根据页面接入指引填写。
 apiURL := getEnv("API_URL", "{{access_config.otlp.http_endpoint}}/v1/logs")
 
 // 创建 OTLP HTTP Log Exporter，注入认证 Header
@@ -267,7 +268,8 @@ func main() {
 
 	// ❗❗【非常重要】认证令牌，用于接口鉴权，请替换为页面提供的日志数据源 Token。
 	token := getEnv("TOKEN", "fixme")
-	// ❗❗【非常重要】请按接入指引填写上报地址。
+	// ❗❗【非常重要】上报地址，国内站点默认是「 {{access_config.otlp.http_endpoint}}/v1/logs 」，
+	// 其他环境、跨云场景请根据页面接入指引填写。
 	apiURL := getEnv("API_URL", "{{access_config.otlp.http_endpoint}}/v1/logs")
 
 	// 创建导出器

@@ -54,7 +54,7 @@ cd bkmonitor-ecosystem/examples/events/curl
 export TOKEN="fixme:替换为申请到的 Token"
 # ❗❗【非常重要】标识上报的数据类型，配置为应用数据 `ID`。
 export DATA_ID="fixme:替换为申请到的 DataID"
-# ❗❗【非常重要】请按接入指引填写上报地址。
+# ❗❗【非常重要】数据上报接口地址（`Access URL`），国内站点请填写「 http://127.0.0.1:10205/v2/push/ 」，其他环境、跨云场景请根据页面接入指引填写。
 export API_URL="fixme"
 ./report_event.sh -t $TOKEN -d $DATA_ID -a $API_URL -i $INTERVAL
 ```
@@ -78,7 +78,7 @@ export API_URL="fixme"
 #!/bin/bash
 
 # ===== 默认配置 =====
-# ❗❗【非常重要】请按接入指引填写上报地址。
+# ❗❗【非常重要】数据上报接口地址（`Access URL`），国内站点请填写「 http://127.0.0.1:10205/v2/push/ 」，其他环境、跨云场景请根据页面接入指引填写。
 API_URL="fixme"
 # ❗❗【非常重要】标识上报的数据类型，配置为应用数据 `ID`。
 DATA_ID=0000000

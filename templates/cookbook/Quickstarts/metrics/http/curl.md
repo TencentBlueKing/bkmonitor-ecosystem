@@ -54,7 +54,7 @@ cd {{ECOSYSTEM_REPOSITORY_NAME}}/examples/metrics/http/curl
 ```shell
 export TOKEN="fixme:替换为申请到的 Token" # ❗❗【非常重要】 自定义指标数据源 Token。
 export DATA_ID="fixme:替换为申请到的 DataID"  # ❗❗【非常重要】 数据 ID（`Data ID`），自定义指标数据源唯一标识。
-# ❗❗【非常重要】请按接入指引填写上报地址。
+#❗❗【非常重要】指标上报地址，国内站点请填写「 {{access_config.custom.http}} 」，其他环境、跨云场景请根据页面接入指引填写。
 export ACCESS_URL="fixme"
 ./report_metrics.sh -t $TOKEN -d $DATA_ID -a $ACCESS_URL -i $INTERVAL
 ```

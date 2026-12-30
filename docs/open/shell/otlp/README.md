@@ -50,7 +50,7 @@ TOKEN="fixme"
 # ❗❗【非常重要】服务唯一标识，最终写入 Resource 的 service.name。
 SERVICE_NAME="http-trace-demo"
 
-# ❗❗【非常重要】OTLP HTTP 根地址。
+# ❗❗【非常重要】OTLP HTTP 根地址。国内站点默认是「http://127.0.0.1:4318」，其他环境、跨云场景请根据页面接入指引填写。
 OTLP_ENDPOINT="http://127.0.0.1:4318"
 
 TRACE_ID="$(openssl rand -hex 16)"

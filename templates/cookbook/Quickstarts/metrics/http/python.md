@@ -117,7 +117,8 @@ def send_report(api_url, token, data_id, metrics):
 
 def main():
     """Main entry point for metrics reporting service."""
-    # ❗❗【非常重要】请按接入指引填写上报地址。
+    # ❗❗【非常重要】数据上报接口地址（`Access URL`），国内站点请填写「 {{access_config.custom.http}} 」
+    # 其他环境、跨云场景请根据页面接入指引填写
     api_url = os.getenv("API_URL", "")
     # ❗❗【非常重要】access_token:认证令牌，用于接口鉴定，配置为应用 TOKEN
     token = os.getenv("TOKEN", "")
