@@ -15,7 +15,7 @@ import shutil
 from typing import Dict, Any, List, Generator
 from dataclasses import dataclass
 
-from context import base
+from context import base, get_context
 from jinja2 import Environment, FileSystemLoader
 
 
@@ -71,7 +71,7 @@ def render_template_to_file(template_path: str, docs_config: DocsConfig):
 
 
 def get_docs_config_from_env() -> List[DocsConfig]:
-    open_context: Dict[str, Any] = base.FieldManager.get_context(base.ScopeType.OPEN.value)
+    open_context: Dict[str, Any] = get_context(base.ScopeType.OPEN.value)
     configs: List[DocsConfig] = [
         DocsConfig(
             env_type=EnvType.OPEN,
@@ -82,7 +82,7 @@ def get_docs_config_from_env() -> List[DocsConfig]:
     if ENV_TYPE == EnvType.INNER:
         configs.append(DocsConfig(
             env_type=EnvType.INNER,
-            context=base.FieldManager.get_context(base.ScopeType.INNER.value),
+            context=get_context(base.ScopeType.INNER.value),
             root_path=os.path.join(DOCS_PATH, EnvType.INNER)
         ))
     return configs

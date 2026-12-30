@@ -339,21 +339,17 @@ class AccessConfig(metaclass=base.FieldMeta):
         }
 
 
-def _endpoint_guide(example: str) -> str:
-    return f"请按页面接入指引填写，例如 `{example}`。"
+def default_endpoint_guide(config: dict) -> dict[str, str]:
+    def example(address: str) -> str:
+        return f"请按页面接入指引填写，例如 `{address}`。"
 
-
-class EndpointGuide(metaclass=base.FieldMeta):
-    class Meta:
-        name = "endpoint_guide"
-        scope = base.ScopeType.OPEN.value
-        value = {
-            "http": _endpoint_guide(AccessConfig.Meta.value["otlp"]["http_endpoint"]),
-            "host_port": _endpoint_guide(AccessConfig.Meta.value["otlp"]["http_endpoint_without_schema"]),
-            "logs": _endpoint_guide(AccessConfig.Meta.value["otlp"]["http_endpoint"] + "/v1/logs"),
-            "push": _endpoint_guide(AccessConfig.Meta.value["custom"]["http"]),
-            "prometheus": _endpoint_guide(AccessConfig.Meta.value["custom"]["sdk"]),
-        }
+    return {
+        "http": example(config["otlp"]["http_endpoint"]),
+        "host_port": example(config["otlp"]["http_endpoint_without_schema"]),
+        "logs": example(config["otlp"]["http_endpoint"] + "/v1/logs"),
+        "push": example(config["custom"]["http"]),
+        "prometheus": example(config["custom"]["sdk"]),
+    }
 
 
 class ServiceName(metaclass=base.FieldMeta):

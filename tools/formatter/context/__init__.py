@@ -11,10 +11,19 @@
 from . import base, open
 
 # 条件导入inner模块
-__all__ = [base, open]
+__all__ = ["base", "open", "get_context"]
 
 try:
     from . import inner
-    __all__.append(inner)
+
+    __all__.append("inner")
 except ImportError:
     inner = None
+
+
+def get_context(scope: str) -> dict:
+    context = base.FieldManager.get_context(scope)
+    # 共用模板可能先于环境专属变量同步，示例地址始终取自当前环境。
+    if "endpoint_guide" not in context:
+        context["endpoint_guide"] = open.default_endpoint_guide(context["access_config"])
+    return context
