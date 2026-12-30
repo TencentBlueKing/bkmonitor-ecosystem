@@ -339,19 +339,6 @@ class AccessConfig(metaclass=base.FieldMeta):
         }
 
 
-def default_endpoint_guide(config: dict) -> dict[str, str]:
-    def example(address: str) -> str:
-        return f"请按页面接入指引填写，例如 `{address}`。"
-
-    return {
-        "http": example(config["otlp"]["http_endpoint"]),
-        "host_port": example(config["otlp"]["http_endpoint_without_schema"]),
-        "logs": example(config["otlp"]["http_endpoint"] + "/v1/logs"),
-        "push": example(config["custom"]["http"]),
-        "prometheus": example(config["custom"]["sdk"]),
-    }
-
-
 class ServiceName(metaclass=base.FieldMeta):
     class Meta:
         name = "service_name"
