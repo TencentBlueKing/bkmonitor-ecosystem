@@ -21,6 +21,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import timers from 'node:timers/promises';
 import normalizer from './normalizer.mjs';
 import {
   agentIds,
@@ -581,7 +582,7 @@ test('下载中断时清理不完整的文件', async (t) => {
   assert.deepEqual(readdirSync(root), []);
 });
 
-test('检查蓝鲸目录下当前版本的心跳，忽略上次进程的状态', async (t) => {
+test('忽略旧心跳，首次启动超过 10 秒仍能识别新心跳', async (t) => {
   const { home, root, path } = sandbox(t);
   mkdirSync(join(root, 'logs'));
   const file = join(root, 'logs/runtime.json');
@@ -598,7 +599,13 @@ test('检查蓝鲸目录下当前版本的心跳，忽略上次进程的状态',
   publish(0);
   const started = Date.now();
   await assert.rejects(waitForPilot(root, started, 1), /心跳/);
-  publish(started);
+
+  let elapsed = 0;
+  t.mock.method(timers, 'setTimeout', async (ms) => {
+    elapsed += ms;
+    if (elapsed >= 16_000) publish(started + elapsed);
+  });
+  await waitForPilot(root, started);
   writeFileSync(path, '{"bkmLlmPilot":true}');
   await run('status', undefined, home);
 });

@@ -31,7 +31,7 @@ import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { setTimeout as delay } from 'node:timers/promises';
+import timers from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 
 const version = '1.25.1';
@@ -401,12 +401,12 @@ function livePilot(root) {
   }
 }
 
-// Unix 安装器可能在服务启动失败时仍返回 0。
-export async function waitForPilot(root, started, attempts = 20, expected = version) {
+// 首次扫描 Codex 历史会话可能超过 10 秒，安装时最多等约 1 分钟。
+export async function waitForPilot(root, started, attempts = 120, expected = version) {
   for (let attempt = 0; attempt < attempts; attempt++) {
     const state = livePilot(root);
     if (state?.packageVersion === expected && Date.parse(state.updatedAt) >= started) return;
-    if (attempt + 1 < attempts) await delay(500);
+    if (attempt + 1 < attempts) await timers.setTimeout(500);
   }
   throw new Error('未检测到采集服务的运行心跳，请重新安装');
 }
