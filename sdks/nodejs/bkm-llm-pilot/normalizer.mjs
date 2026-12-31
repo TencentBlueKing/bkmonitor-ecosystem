@@ -80,10 +80,6 @@ export default {
     if (finish != null && !normalized) {
       patch[finishKey] = Array.isArray(finish) ? finish.map(finishReason) : [finishReason(finish)];
     }
-    const tool = attributes['gen_ai.tool.type'];
-    if (tool != null && !['function', 'extension', 'datastore'].includes(tool)) {
-      patch['gen_ai.tool.type'] = 'function';
-    }
     for (const key of messageKeys) {
       const value = normalizeMessages(attributes[key]);
       if (value !== undefined) patch[key] = value;
