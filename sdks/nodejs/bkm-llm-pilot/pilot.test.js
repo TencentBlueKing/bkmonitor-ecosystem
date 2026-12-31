@@ -717,8 +717,15 @@ test('补齐标准属性，保留零值、已有字段和原始输入', () => {
     'gen_ai.provider.name': 'provider',
     'gen_ai.usage.cache_write.input_tokens': 0,
     'gen_ai.response.time_to_first_chunk': 0.25,
-    'gen_ai.tool.type': 'function',
   });
+});
+
+test('工具类型按原值上报，缺失时不补默认值', () => {
+  for (const type of ['custom', 'function', 'extension', 'datastore', 'vendor_tool']) {
+    const attributes = Object.freeze({ 'gen_ai.tool.type': type });
+    assert.equal(normalizer.enrich({ attributes }), undefined);
+  }
+  assert.equal(normalizer.enrich({ attributes: { 'gen_ai.tool.name': 'functions.exec' } }), undefined);
 });
 
 test('统一结束原因和消息类型，单个消息解析失败不影响其他字段', () => {
